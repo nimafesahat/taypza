@@ -1,0 +1,19 @@
+{
+  "fixed": {
+    "file_version": "0.1.0.0",
+    "product_version": "0.1.0.0"
+  },
+  "info": {
+    "0409": {
+      "CompanyName": "Taypza",
+      "FileDescription": "Taypza — Speak. Type. Done.",
+      "FileVersion": "0.1.0.0",
+      "InternalName": "taypza",
+      "LegalCopyright": "Copyright (C) 2026 Taypza contributors. GPL-3.0-or-later.",
+      "OriginalFilename": "taypza.exe",
+      "ProductName": "Taypza",
+      "ProductVersion": "0.1.0.0",
+      "Comments": "Fast, private, offline speech-to-text."
+    }
+  }
+}

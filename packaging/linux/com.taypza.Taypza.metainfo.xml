@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.taypza.Taypza</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Taypza</name>
+  <summary>Fast, private, offline speech-to-text.</summary>
+  <developer id="com.taypza">
+    <name>Taypza contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/nimafesahat/taypza</url>
+  <description>
+    <p>Taypza is an offline-first desktop speech-to-text app. Speak naturally and insert finalized text into the foreground application while keeping audio on your device.</p>
+    <ul>
+      <li>Speak. Type. Done. — finalized text is inserted once into the focused app.</li>
+      <li>Private and offline: audio stays on this device and models are user-managed files.</li>
+      <li>English and Persian dictation through the local TinyASR engine.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.taypza.Taypza.desktop</launchable>
+  <icon type="stock">com.taypza.Taypza</icon>
+  <provides>
+    <binary>taypza</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <keywords>
+    <keyword>dictation</keyword>
+    <keyword>speech to text</keyword>
+    <keyword>voice typing</keyword>
+    <keyword>transcription</keyword>
+    <keyword>offline</keyword>
+  </keywords>
+  <releases>
+    <release version="0.1.0" date="2026-12-29"/>
+  </releases>
+</component>

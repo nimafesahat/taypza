@@ -3,21 +3,22 @@
 package asr
 
 import (
-	"os"
 	"testing"
+
+	"voxtype/internal/envconfig"
 )
 
 // TestNativeEngineLoadModel loads the real TinyASR model and VAD files directly
 // through the native adapter, without the frontend, hotkeys, or microphone.
-// Set VOXTYPE_TINYASR_MODEL and VOXTYPE_TINYASR_VAD (and optionally
-// VOXTYPE_TINYASR_LANGUAGE, default "en").
+// Set TAYPZA_TINYASR_MODEL and TAYPZA_TINYASR_VAD (legacy VOXTYPE_* aliases are
+// also accepted, and optionally TAYPZA_TINYASR_LANGUAGE, default "en").
 func TestNativeEngineLoadModel(t *testing.T) {
-	modelPath := os.Getenv(EnvModelPath)
-	vadPath := os.Getenv(EnvVADPath)
+	modelPath := envconfig.Value(EnvModelPath, LegacyEnvModelPath)
+	vadPath := envconfig.Value(EnvVADPath, LegacyEnvVADPath)
 	if modelPath == "" || vadPath == "" {
 		t.Skipf("set %s and %s to load the real model", EnvModelPath, EnvVADPath)
 	}
-	language := os.Getenv(EnvLanguage)
+	language := envconfig.Value(EnvLanguage, LegacyEnvLanguage)
 	if language == "" {
 		language = "en"
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"voxtype/internal/appdata"
 )
 
 type Settings struct {
@@ -18,6 +20,12 @@ type Settings struct {
 
 func Defaults() Settings {
 	return Settings{Language: "en", Hotkey: "Ctrl+Shift+Space", Theme: "system"}
+}
+
+// DefaultPath returns the settings file location inside Taypza's data
+// directory. Legacy settings.json files are imported by appdata.Prepare.
+func DefaultPath() (string, error) {
+	return appdata.SettingsPath()
 }
 
 func (s Settings) Validate() error {

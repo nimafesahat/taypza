@@ -1,38 +1,41 @@
 package asr
 
 import (
-	"os"
 	"path/filepath"
-	"strings"
+
+	"voxtype/internal/appdata"
+	"voxtype/internal/envconfig"
 )
 
 const (
-	EnvModelPath = "VOXTYPE_TINYASR_MODEL"
-	EnvVADPath   = "VOXTYPE_TINYASR_VAD"
-	EnvLanguage  = "VOXTYPE_TINYASR_LANGUAGE"
+	EnvModelPath = "TAYPZA_TINYASR_MODEL"
+	EnvVADPath   = "TAYPZA_TINYASR_VAD"
+	EnvLanguage  = "TAYPZA_TINYASR_LANGUAGE"
+
+	// LegacyEnv* are the pre-rebrand variable names. They remain supported as
+	// fallbacks when the TAYPZA_* equivalent is unset or empty.
+	LegacyEnvModelPath = "VOXTYPE_TINYASR_MODEL"
+	LegacyEnvVADPath   = "VOXTYPE_TINYASR_VAD"
+	LegacyEnvLanguage  = "VOXTYPE_TINYASR_LANGUAGE"
 )
 
-// DefaultConfig points to user-managed model files. VoiceType never downloads
+// DefaultConfig points to user-managed model files. Taypza never downloads
 // models during startup; missing files are reported by Engine.Load on Start.
 func DefaultConfig() Config {
-	configDir, err := os.UserConfigDir()
-	modelDir := ""
-	if err == nil {
-		modelDir = filepath.Join(configDir, "voxtype", "models")
-	}
+	modelDir, err := appdata.ModelsDir()
 	modelPath, vadPath := "", ""
-	if modelDir != "" {
+	if err == nil {
 		modelPath = filepath.Join(modelDir, "en-fa.tzf")
 		vadPath = filepath.Join(modelDir, "silero_vad.onnx")
 	}
 	language := "en"
-	if value := strings.TrimSpace(os.Getenv(EnvModelPath)); value != "" {
+	if value := envconfig.Value(EnvModelPath, LegacyEnvModelPath); value != "" {
 		modelPath = value
 	}
-	if value := strings.TrimSpace(os.Getenv(EnvVADPath)); value != "" {
+	if value := envconfig.Value(EnvVADPath, LegacyEnvVADPath); value != "" {
 		vadPath = value
 	}
-	if value := strings.TrimSpace(os.Getenv(EnvLanguage)); value != "" {
+	if value := envconfig.Value(EnvLanguage, LegacyEnvLanguage); value != "" {
 		language = value
 	}
 	return Config{ModelPath: modelPath, VADPath: vadPath, Language: language}

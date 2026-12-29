@@ -1,4 +1,3 @@
-
 version: '3'
 
 tasks:
@@ -14,7 +13,18 @@ tasks:
 
   fmt:
     cmds:
-      - gofmt -w ./cmd ./internal
+      - gofmt -w ./cmd ./internal ./tools
+
+  branding:
+    summary: Regenerate Taypza SVG, PNG, ICO, Linux hicolor icons, and Windows resources
+    cmds:
+      - go run ./tools/brandgen
+      - task: syso
+
+  syso:
+    summary: Generate the Windows icon/version/manifest resource object
+    cmds:
+      - wails3 generate syso -arch amd64 -icon assets/branding/taypza.ico -manifest packaging/windows/taypza.exe.manifest -info packaging/windows/info.json -out cmd/voxtype/taypza_windows_amd64.syso
 
   native:
     cmds:
@@ -25,8 +35,8 @@ tasks:
           cargo build --release --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
           x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/x86_64-pc-windows-gnu/release/libvoxtype_asr.a
         else
-          cargo build --release --target x86_64-unknown-linux-gnu --manifest-path native/voxtype-asr/Cargo.toml
-          objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/x86_64-unknown-linux-gnu/release/libvoxtype_asr.a
+          cargo build --release --manifest-path native/voxtype-asr/Cargo.toml
+          objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/release/libvoxtype_asr.a
         fi
 
   build:
@@ -55,6 +65,7 @@ tasks:
         fi
 
       - wails3 generate bindings -b -clean -noevents -d cmd/voxtype/assets/bindings ./cmd/voxtype
+      - task: syso
 
       - |
         mkdir -p bin
@@ -65,11 +76,11 @@ tasks:
           CC="sh $PWD/scripts/windows-mingw-cc" \
           CXX=x86_64-w64-mingw32-g++ \
           go build -tags "production tinyasr" -trimpath -buildvcs=false \
-          -ldflags="-w -s" -o bin/voxtype.exe ./cmd/voxtype
+          -ldflags="-w -s" -o bin/taypza.exe ./cmd/voxtype
         else
           CGO_ENABLED=1 go build -tags "production tinyasr" \
           -trimpath -buildvcs=false -ldflags="-w -s" \
-          -o bin/voxtype ./cmd/voxtype
+          -o bin/taypza ./cmd/voxtype
         fi
 
   dev:

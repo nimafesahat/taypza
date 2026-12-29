@@ -6,7 +6,18 @@ import (
 	"testing"
 )
 
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		EnvModelPath, EnvVADPath, EnvLanguage,
+		LegacyEnvModelPath, LegacyEnvVADPath, LegacyEnvLanguage,
+	} {
+		t.Setenv(key, "")
+	}
+}
+
 func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
+	clearConfigEnv(t)
 	t.Setenv(EnvModelPath, "/models/custom.tzf")
 	t.Setenv(EnvVADPath, "/models/custom-vad.onnx")
 	t.Setenv(EnvLanguage, "fa")
@@ -16,19 +27,35 @@ func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigUsesUserConfigDirWithoutCreatingModelFiles(t *testing.T) {
-	t.Setenv(EnvModelPath, "")
-	t.Setenv(EnvVADPath, "")
-	t.Setenv(EnvLanguage, "")
+func TestDefaultConfigSupportsLegacyEnvironmentAliases(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv(LegacyEnvModelPath, "/legacy/model.tzf")
+	t.Setenv(LegacyEnvVADPath, "/legacy/vad.onnx")
+	t.Setenv(LegacyEnvLanguage, "fa")
 	config := DefaultConfig()
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		t.Skipf("user config directory unavailable: %v", err)
+	if config.ModelPath != "/legacy/model.tzf" || config.VADPath != "/legacy/vad.onnx" || config.Language != "fa" {
+		t.Fatalf("legacy environment config = %+v", config)
 	}
-	if config.ModelPath != filepath.Join(dir, "voxtype", "models", "en-fa.tzf") || config.VADPath != filepath.Join(dir, "voxtype", "models", "silero_vad.onnx") || config.Language != "en" {
+
+	t.Setenv(EnvModelPath, "/new/model.tzf")
+	t.Setenv(EnvVADPath, "/new/vad.onnx")
+	t.Setenv(EnvLanguage, "en")
+	config = DefaultConfig()
+	if config.ModelPath != "/new/model.tzf" || config.VADPath != "/new/vad.onnx" || config.Language != "en" {
+		t.Fatalf("new variables must take precedence: %+v", config)
+	}
+}
+
+func TestDefaultConfigUsesTaypzaDataDirWithoutCreatingModelFiles(t *testing.T) {
+	clearConfigEnv(t)
+	dir := filepath.Join(t.TempDir(), "Taypza")
+	t.Setenv("TAYPZA_DATA_DIR", dir)
+	t.Setenv("VOXTYPE_DATA_DIR", "")
+	config := DefaultConfig()
+	if config.ModelPath != filepath.Join(dir, "models", "en-fa.tzf") || config.VADPath != filepath.Join(dir, "models", "silero_vad.onnx") || config.Language != "en" {
 		t.Fatalf("default config = %+v", config)
 	}
-	if _, err := os.Stat(filepath.Dir(config.ModelPath)); err == nil {
-		t.Log("model directory already exists; DefaultConfig does not create it")
+	if _, err := os.Stat(filepath.Dir(config.ModelPath)); !os.IsNotExist(err) {
+		t.Fatalf("DefaultConfig created or found model directory: %v", err)
 	}
 }

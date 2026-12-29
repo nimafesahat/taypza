@@ -1,6 +1,22 @@
 package settings
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestDefaultPathUsesTaypzaDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TAYPZA_DATA_DIR", dir)
+	t.Setenv("VOXTYPE_DATA_DIR", "")
+	path, err := DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "settings.json"); path != want {
+		t.Fatalf("DefaultPath() = %q, want %q", path, want)
+	}
+}
 
 func TestSaveLoadAndValidation(t *testing.T) {
 	p := t.TempDir() + "/config/settings.json"

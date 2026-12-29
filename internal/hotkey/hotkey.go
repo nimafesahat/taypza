@@ -4,9 +4,10 @@ package hotkey
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
+
+	"voxtype/internal/envconfig"
 )
 
 type Action string
@@ -14,6 +15,13 @@ type Action string
 const (
 	Start Action = "start"
 	Stop  Action = "stop"
+)
+
+const (
+	EnvStart       = "TAYPZA_START_HOTKEY"
+	EnvStop        = "TAYPZA_STOP_HOTKEY"
+	LegacyEnvStart = "VOXTYPE_START_HOTKEY"
+	LegacyEnvStop  = "VOXTYPE_STOP_HOTKEY"
 )
 
 type Config struct {
@@ -30,11 +38,11 @@ type Manager interface {
 }
 
 func DefaultConfig() Config {
-	start := strings.TrimSpace(os.Getenv("VOXTYPE_START_HOTKEY"))
+	start := envconfig.Value(EnvStart, LegacyEnvStart)
 	if start == "" {
 		start = "Ctrl+Shift+Space"
 	}
-	stop := strings.TrimSpace(os.Getenv("VOXTYPE_STOP_HOTKEY"))
+	stop := envconfig.Value(EnvStop, LegacyEnvStop)
 	if stop == "" {
 		stop = "Ctrl+Shift+F11"
 	}

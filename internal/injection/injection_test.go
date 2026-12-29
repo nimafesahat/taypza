@@ -6,7 +6,7 @@ import (
 )
 
 func TestUnicodeUnitsPreservePersianEnglishPunctuationAndNewlines(t *testing.T) {
-	text := "سلام, VoiceType!\nnext line 🙂"
+	text := "سلام, Taypza!\nnext line 🙂"
 	units := unicodeUnits(text)
 	if got := string(utf16.Decode(units)); got != text {
 		t.Fatalf("UTF-16 round trip = %q, want %q", got, text)

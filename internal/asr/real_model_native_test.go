@@ -11,24 +11,28 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"voxtype/internal/envconfig"
+)
+
+const (
+	envRealTest        = "TAYPZA_TINYASR_REAL_TEST"
+	legacyRealTest     = "VOXTYPE_TINYASR_REAL_TEST"
+	envTestAudioDir    = "TAYPZA_TINYASR_TEST_AUDIO_DIR"
+	legacyTestAudioDir = "VOXTYPE_TINYASR_TEST_AUDIO_DIR"
 )
 
 // TestRealTinyASRModel is opt-in because it needs the external official model
-// files and speech fixtures. Set VOXTYPE_TINYASR_REAL_TEST=1 to run it.
+// files and speech fixtures. Set TAYPZA_TINYASR_REAL_TEST=1 (or legacy
+// VOXTYPE_TINYASR_REAL_TEST=1) to run it.
 func TestRealTinyASRModel(t *testing.T) {
-	if os.Getenv("VOXTYPE_TINYASR_REAL_TEST") != "1" {
-		t.Skip("set VOXTYPE_TINYASR_REAL_TEST=1 to run real-model inference")
+	if !envconfig.Enabled(envRealTest, legacyRealTest) {
+		t.Skipf("set %s=1 to run real-model inference", envRealTest)
 	}
 	config := DefaultConfig()
-	if value := os.Getenv(EnvModelPath); value != "" {
-		config.ModelPath = value
-	}
-	if value := os.Getenv(EnvVADPath); value != "" {
-		config.VADPath = value
-	}
-	base := os.Getenv("VOXTYPE_TINYASR_TEST_AUDIO_DIR")
+	base := envconfig.Value(envTestAudioDir, legacyTestAudioDir)
 	if base == "" {
-		t.Fatal("VOXTYPE_TINYASR_TEST_AUDIO_DIR must contain fa.wav and en.wav")
+		t.Fatalf("%s must contain fa.wav and en.wav", envTestAudioDir)
 	}
 	fa, err := readPCM16MonoWAV(filepath.Join(base, "fa.wav"))
 	if err != nil {

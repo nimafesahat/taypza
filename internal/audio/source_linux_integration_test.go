@@ -3,14 +3,20 @@
 package audio
 
 import (
-	"os"
 	"testing"
 	"time"
+
+	"voxtype/internal/envconfig"
+)
+
+const (
+	envAudioHardwareTest       = "TAYPZA_AUDIO_HARDWARE_TEST"
+	legacyEnvAudioHardwareTest = "VOXTYPE_AUDIO_HARDWARE_TEST"
 )
 
 func TestSystemCaptureHardwareSmoke(t *testing.T) {
-	if os.Getenv("VOXTYPE_AUDIO_HARDWARE_TEST") != "1" {
-		t.Skip("set VOXTYPE_AUDIO_HARDWARE_TEST=1 to test a real microphone")
+	if !envconfig.Enabled(envAudioHardwareTest, legacyEnvAudioHardwareTest) {
+		t.Skipf("set %s=1 to test a real microphone", envAudioHardwareTest)
 	}
 
 	chunks := make(chan int, 1)

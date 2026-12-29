@@ -2,6 +2,28 @@ package hotkey
 
 import "testing"
 
+func TestDefaultConfigUsesNewNamesWithLegacyFallback(t *testing.T) {
+	t.Setenv(EnvStart, "")
+	t.Setenv(EnvStop, "")
+	t.Setenv(LegacyEnvStart, "")
+	t.Setenv(LegacyEnvStop, "")
+	if got := DefaultConfig(); got.Start != "Ctrl+Shift+Space" || got.Stop != "Ctrl+Shift+F11" {
+		t.Fatalf("default config = %+v", got)
+	}
+
+	t.Setenv(LegacyEnvStart, "Ctrl+Alt+S")
+	t.Setenv(LegacyEnvStop, "Ctrl+Alt+X")
+	if got := DefaultConfig(); got.Start != "Ctrl+Alt+S" || got.Stop != "Ctrl+Alt+X" {
+		t.Fatalf("legacy alias config = %+v", got)
+	}
+
+	t.Setenv(EnvStart, "Ctrl+Shift+1")
+	t.Setenv(EnvStop, "Ctrl+Shift+2")
+	if got := DefaultConfig(); got.Start != "Ctrl+Shift+1" || got.Stop != "Ctrl+Shift+2" {
+		t.Fatalf("new variable config = %+v", got)
+	}
+}
+
 func TestShortcutParsing(t *testing.T) {
 	shortcut, err := parseShortcut("ctrl + SHIFT + space")
 	if err != nil {

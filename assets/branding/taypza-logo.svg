@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1900 560" width="1900" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">Taypza logo</title>
+  <desc id="desc">Taypza symbol with a deep navy geometric wordmark.</desc>
+  <defs>
+    <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="55" y1="130" x2="457" y2="442">
+      <stop offset="0" stop-color="#7C4DFF"/>
+      <stop offset="1" stop-color="#2F7BFF"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(24 -4)" fill="none" stroke="url(#brand)" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="140" y1="166" x2="372" y2="166" stroke-width="72"/>
+    <line x1="256" y1="166" x2="256" y2="278" stroke-width="72"/>
+    <path d="M 366 258 A 110 110 0 0 1 146 258" stroke-width="22"/>
+    <line x1="256" y1="368" x2="256" y2="414" stroke-width="20"/>
+    <line x1="192" y1="432" x2="320" y2="432" stroke-width="20"/>
+    <line x1="66" y1="250" x2="66" y2="316" stroke-width="22"/>
+    <line x1="90" y1="268" x2="90" y2="298" stroke-width="22"/>
+    <line x1="422" y1="268" x2="422" y2="298" stroke-width="22"/>
+    <line x1="446" y1="250" x2="446" y2="316" stroke-width="22"/>
+  </g>
+  <g transform="translate(0 -28)" fill="none" stroke="#101B33" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="668" y1="130" x2="668" y2="400" stroke-width="46"/>
+    <line x1="630" y1="232" x2="706" y2="232" stroke-width="46"/>
+    <line x1="668" y1="400" x2="716" y2="400" stroke-width="46"/>
+    <circle cx="872" cy="312" r="76" stroke-width="46"/>
+    <line x1="948" y1="224" x2="948" y2="400" stroke-width="46"/>
+    <line x1="1020" y1="224" x2="1090" y2="399" stroke-width="46"/>
+    <line x1="1160" y1="224" x2="1090" y2="399" stroke-width="46"/>
+    <line x1="1090" y1="399" x2="1052" y2="465" stroke-width="46"/>
+    <line x1="1248" y1="224" x2="1248" y2="478" stroke-width="46"/>
+    <circle cx="1312" cy="312" r="76" stroke-width="46"/>
+    <line x1="1460" y1="224" x2="1578" y2="224" stroke-width="46"/>
+    <line x1="1578" y1="224" x2="1460" y2="400" stroke-width="46"/>
+    <line x1="1460" y1="400" x2="1578" y2="400" stroke-width="46"/>
+    <circle cx="1730" cy="312" r="76" stroke-width="46"/>
+    <line x1="1806" y1="224" x2="1806" y2="400" stroke-width="46"/>
+  </g>
+</svg>

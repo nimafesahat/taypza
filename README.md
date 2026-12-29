@@ -1,23 +1,46 @@
-# VoiceType
+<p align="center">
+  <img src="assets/branding/taypza-logo.svg" alt="Taypza — Speak. Type. Done." width="420">
+</p>
 
-VoiceType is an offline-first desktop voice typing app. The Linux app captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and displays replaceable live hypotheses separately from final recognized text. It does not insert text into other applications yet.
+# Taypza
+
+**Speak. Type. Done.** · **Fast, private, offline speech-to-text.**
+
+Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized text is inserted once into the foreground application with Unicode `SendInput`, preserving your own edits and refusing to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
+
+- **Private by default:** audio stays on the device in a bounded in-memory queue and is not written to disk.
+- **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza never downloads them at startup.
+- **English and Persian:** the `en-fa` pack and app language selector cover both languages.
+- **Focused workflow:** Windows global shortcuts (`Ctrl+Shift+Space` to start, `Ctrl+Shift+F11` to stop by default) and manual-edit-preserving text insertion.
 
 ## Development
 
-The Linux production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, a C toolchain, GTK4, and WebKitGTK 6.0.
+The production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, a C toolchain, and Linux desktop dependencies (GTK4 and WebKitGTK 6.0). Windows 11 is the primary release target; Windows builds use the MinGW/LLVM `lld` workflow documented in [native build and model setup](docs/native-build.md).
 
 ```sh
 go test ./...
 cargo test --manifest-path native/voxtype-asr/Cargo.toml
-wails3 build
+task build
 ```
 
-The Wails build compiles the pinned TinyASR source with its C API and links the release library into the production app. See [native build and model setup](docs/native-build.md).
+`task build` tests and builds the pinned static TinyASR adapter, strips LLVM bitcode metadata sections from the Rust archive, runs the native-tag Go suite, regenerates Wails bindings and Windows resources, and writes `bin/taypza.exe` on Windows or `bin/taypza` on Linux. For manual build steps, model setup, environment variables, and Windows linker requirements, see [docs/native-build.md](docs/native-build.md).
 
-## Models and privacy
+## Models, data, and migration
 
-TinyASR model packs are stored separately from the executable and must be installed manually. VoiceType never downloads model files during startup. Audio is held in a bounded in-memory queue and is not written to disk by default. See [model setup](docs/native-build.md) for official download instructions and configurable paths.
+Taypza stores its per-user data under `<os.UserConfigDir>/Taypza` — `~/.config/Taypza` on Linux (or `$XDG_CONFIG_HOME/Taypza`) and `%AppData%\Taypza` on Windows. Recognizer and VAD files live in its `models/` subdirectory by default. `TAYPZA_DATA_DIR` overrides the data root (legacy `VOXTYPE_DATA_DIR` is accepted as a fallback).
+
+On startup, Taypza performs a copy-only migration from legacy `VoiceType` and `voxtype` data directories (config, cache, and Linux XDG data locations). It copies `settings.json` and `models/**`, never modifies or deletes the old directories, never overwrites existing Taypza files, and safely skips files already migrated if a previous run was interrupted. Model downloads, manual environment overrides (`TAYPZA_TINYASR_MODEL`, `TAYPZA_TINYASR_VAD`, `TAYPZA_TINYASR_LANGUAGE` and their legacy `VOXTYPE_*` aliases), and model file formats are unchanged. See [model setup](docs/native-build.md) for the full environment-variable table and download instructions.
+
+## Branding assets
+
+The committed brand system lives in `assets/branding/` (SVG logo, standalone symbol, transparent PNGs, app icon, and multi-size Windows ICO), `packaging/windows/` (version metadata and manifest), `packaging/linux/` (desktop entry, AppStream metainfo, and hicolor icons), and `cmd/voxtype/` (embedded UI assets and Windows resource object). Regenerate the deterministic assets and resource object with:
+
+```sh
+task branding
+```
+
+Internal identifiers such as the Go module `voxtype`, `cmd/voxtype`, Wails binding paths, and the Rust crate `native/voxtype-asr` remain unchanged to preserve imports, bindings, and native ABI compatibility.
 
 ## Licensing
 
-VoiceType and the linked TinyASR source are GPL-3.0-or-later. TinyASR source, its license, and the pinned upstream revision are included under `native/tinyasr/`. Models have separate repository terms and are not included. See [third-party licensing](docs/licensing.md).
+Taypza and the linked TinyASR source are GPL-3.0-or-later. TinyASR source, its license, and the pinned upstream revision are included under `native/tinyasr/`. Models have separate repository terms and are not included. See [third-party licensing](docs/licensing.md).

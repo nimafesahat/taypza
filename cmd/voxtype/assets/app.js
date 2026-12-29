@@ -35,7 +35,7 @@ async function refresh() {
     $("preview").textContent = snapshot.preview || "Speak to see a temporary hypothesis…";
     $("committed").textContent = snapshot.committed || "Final recognized text will appear here…";
   } catch (error) {
-    showError("Unable to refresh VoiceType status", error);
+    showError("Unable to refresh Taypza status", error);
   }
 }
 
@@ -64,5 +64,12 @@ $("language").onchange = async () => {
 };
 
 $("settings").onclick = () => document.body.classList.toggle("light");
+
+function resetInitialScroll() {
+  window.scrollTo(0, 0);
+}
+document.addEventListener("DOMContentLoaded", resetInitialScroll, { once: true });
+window.addEventListener("load", resetInitialScroll, { once: true });
+requestAnimationFrame(resetInitialScroll);
 refresh();
 setInterval(refresh, 700);

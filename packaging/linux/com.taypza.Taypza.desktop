@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Taypza
+GenericName=Speech to Text
+Comment=Fast, private, offline speech-to-text.
+Exec=taypza
+Icon=com.taypza.Taypza
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;transcription;offline;
+StartupNotify=false
+StartupWMClass=com.taypza.Taypza
