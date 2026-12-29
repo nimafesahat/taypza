@@ -1,0 +1,51 @@
+#!/bin/sh
+# GCC driver wrapper for x86_64-pc-windows-gnu builds.
+#
+# GNU ld 2.41 emits base relocations for IMAGE_REL_AMD64_SECREL relocations
+# against Rust TLS symbols. At ASLR load time those relocations overwrite TLS
+# offsets in .text and crash the process. Link Windows binaries with LLVM lld
+# instead, while keeping MinGW GCC for compilation and default libraries.
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+specs="$script_dir/windows-lld.specs"
+
+find_lld_dir() {
+	if command -v ld.lld >/dev/null 2>&1; then
+		dirname -- "$(command -v ld.lld)"
+		return 0
+	fi
+	if command -v rustc >/dev/null 2>&1; then
+		sysroot=$(rustc --print sysroot 2>/dev/null || true)
+		host=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')
+		if [ -n "$sysroot" ] && command -v cygpath >/dev/null 2>&1; then
+			sysroot=$(cygpath -u "$sysroot" 2>/dev/null || printf '%s\n' "$sysroot")
+		fi
+		for candidate in \
+			"$sysroot/lib/rustlib/$host/bin/gcc-ld/ld.lld" \
+			"$sysroot/lib/rustlib/$host/bin/gcc-ld/ld.lld.exe"; do
+			if [ -n "$sysroot" ] && [ -x "$candidate" ]; then
+				dirname -- "$candidate"
+				return 0
+			fi
+		done
+	fi
+	return 1
+}
+
+if ! lld_dir=$(find_lld_dir); then
+	echo "windows-mingw-cc: ld.lld not found; install LLVM lld or make the Rust toolchain available" >&2
+	exit 1
+fi
+
+if command -v cygpath >/dev/null 2>&1; then
+	case "$(uname -s 2>/dev/null || true)" in
+	MINGW* | MSYS* | CYGWIN*)
+		specs=$(cygpath -m "$specs")
+		;;
+	esac
+fi
+
+PATH="$lld_dir:$PATH"
+export PATH
+exec x86_64-w64-mingw32-gcc -fno-use-linker-plugin -specs="$specs" "$@"

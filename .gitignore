@@ -1,0 +1,7 @@
+/bin/
+/build/
+/target/
+/node_modules/
+/frontend/bindings/
+*.log
+*.tmp

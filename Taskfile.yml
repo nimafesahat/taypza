@@ -1,0 +1,78 @@
+
+version: '3'
+
+tasks:
+  test:
+    cmds:
+      - |
+        TARGET_GOOS="${GOOS:-$(go env GOOS)}"
+        if [ "$TARGET_GOOS" = "windows" ]; then
+          go test -exec /bin/true ./...
+        else
+          go test ./...
+        fi
+
+  fmt:
+    cmds:
+      - gofmt -w ./cmd ./internal
+
+  native:
+    cmds:
+      - |
+        TARGET_GOOS="${GOOS:-$(go env GOOS)}"
+
+        if [ "$TARGET_GOOS" = "windows" ]; then
+          cargo build --release --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
+          x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/x86_64-pc-windows-gnu/release/libvoxtype_asr.a
+        else
+          cargo build --release --target x86_64-unknown-linux-gnu --manifest-path native/voxtype-asr/Cargo.toml
+          objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/x86_64-unknown-linux-gnu/release/libvoxtype_asr.a
+        fi
+
+  build:
+    deps: [test]
+    cmds:
+      - |
+        TARGET_GOOS="${GOOS:-$(go env GOOS)}"
+
+        if [ "$TARGET_GOOS" = "windows" ]; then
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc" \
+          cargo test --no-run --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
+        else
+          cargo test --manifest-path native/voxtype-asr/Cargo.toml
+        fi
+
+      - task: native
+
+      - |
+        TARGET_GOOS="${GOOS:-$(go env GOOS)}"
+
+        if [ "$TARGET_GOOS" = "windows" ]; then
+          CC="sh $PWD/scripts/windows-mingw-cc" CXX=x86_64-w64-mingw32-g++ \
+          go test -exec /bin/true -tags tinyasr ./...
+        else
+          go test -tags tinyasr ./...
+        fi
+
+      - wails3 generate bindings -b -clean -noevents -d cmd/voxtype/assets/bindings ./cmd/voxtype
+
+      - |
+        mkdir -p bin
+        TARGET_GOOS="${GOOS:-$(go env GOOS)}"
+
+        if [ "$TARGET_GOOS" = "windows" ]; then
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
+          CC="sh $PWD/scripts/windows-mingw-cc" \
+          CXX=x86_64-w64-mingw32-g++ \
+          go build -tags "production tinyasr" -trimpath -buildvcs=false \
+          -ldflags="-w -s" -o bin/voxtype.exe ./cmd/voxtype
+        else
+          CGO_ENABLED=1 go build -tags "production tinyasr" \
+          -trimpath -buildvcs=false -ldflags="-w -s" \
+          -o bin/voxtype ./cmd/voxtype
+        fi
+
+  dev:
+    cmds:
+      - task: native
+      - wails3 dev -tags tinyasr
