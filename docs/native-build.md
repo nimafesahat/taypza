@@ -95,6 +95,7 @@ Taypza reads the new `TAYPZA_*` names first. If a `TAYPZA_*` variable is unset o
 | TinyASR recognizer path | `TAYPZA_TINYASR_MODEL` | `VOXTYPE_TINYASR_MODEL` |
 | TinyASR VAD path | `TAYPZA_TINYASR_VAD` | `VOXTYPE_TINYASR_VAD` |
 | TinyASR language | `TAYPZA_TINYASR_LANGUAGE` | `VOXTYPE_TINYASR_LANGUAGE` |
+| TinyASR language detector model | `TAYPZA_TINYLID_MODEL` | `VOXTYPE_TINYLID_MODEL` |
 | Global start shortcut | `TAYPZA_START_HOTKEY` | `VOXTYPE_START_HOTKEY` |
 | Global stop shortcut | `TAYPZA_STOP_HOTKEY` | `VOXTYPE_STOP_HOTKEY` |
 | Opt-in real-model test | `TAYPZA_TINYASR_REAL_TEST` | `VOXTYPE_TINYASR_REAL_TEST` |
@@ -105,13 +106,15 @@ A non-empty primary value always wins, including `0` overriding a legacy flag of
 
 ## Install model files manually
 
-TinyASR requires one uncompressed `.tzf` recognizer pack and one uncompressed `silero_vad.onnx` file. The default configuration uses the English/Persian pack `en-fa.tzf`, language `en`, and the Taypza per-user data directory. Taypza does not use `$(go env GOPATH)`. The defaults are:
+TinyASR requires one uncompressed `.tzf` recognizer pack, one uncompressed `silero_vad.onnx` file, and one uncompressed `tinylid.bin` language-detection model (about 4.4 MB) for Auto mode. The default configuration uses the English/Persian pack `en-fa.tzf`, language mode `auto`, and the Taypza per-user data directory. Taypza does not use `$(go env GOPATH)`. The defaults are:
 
 ```text
 Linux:   ~/.config/Taypza/models/en-fa.tzf
          ~/.config/Taypza/models/silero_vad.onnx
+         ~/.config/Taypza/models/tinylid.bin
 Windows: %AppData%\Taypza\models\en-fa.tzf
          %AppData%\Taypza\models\silero_vad.onnx
+         %AppData%\Taypza\models\tinylid.bin
 ```
 
 On Linux, `$XDG_CONFIG_HOME/Taypza/models/` takes precedence over `~/.config/Taypza/models/` when `XDG_CONFIG_HOME` is set. `TAYPZA_DATA_DIR` (or legacy `VOXTYPE_DATA_DIR`) moves both the settings and default model directory.
@@ -123,19 +126,24 @@ MODEL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/Taypza/models"
 mkdir -p "$MODEL_DIR" /tmp/taypza-tinyasr
 hf download TelegramMessenger/TinyASR models/en-fa.tzf.gz --local-dir /tmp/taypza-tinyasr
 hf download TelegramMessenger/TinyASR models/silero_vad.onnx.gz --local-dir /tmp/taypza-tinyasr
+hf download TelegramMessenger/TinyASR models/tinylid.bin.gz --local-dir /tmp/taypza-tinyasr
 gzip -dc /tmp/taypza-tinyasr/models/en-fa.tzf.gz > "$MODEL_DIR/en-fa.tzf"
 gzip -dc /tmp/taypza-tinyasr/models/silero_vad.onnx.gz > "$MODEL_DIR/silero_vad.onnx"
+gzip -dc /tmp/taypza-tinyasr/models/tinylid.bin.gz > "$MODEL_DIR/tinylid.bin"
 ```
 
-`hf` is the Hugging Face CLI. The user can instead put compatible files anywhere and configure all three values:
+`hf` is the Hugging Face CLI. The user can instead put compatible files anywhere and configure the recognizer, VAD, and (for Auto mode) detector paths:
 
 ```sh
 TAYPZA_TINYASR_MODEL=/path/to/model.tzf \
 TAYPZA_TINYASR_VAD=/path/to/silero_vad.onnx \
-TAYPZA_TINYASR_LANGUAGE=en ./bin/taypza
+TAYPZA_TINYLID_MODEL=/path/to/tinylid.bin \
+TAYPZA_TINYASR_LANGUAGE=auto ./bin/taypza
 ```
 
-`TAYPZA_TINYASR_LANGUAGE` must name exactly one language present in the selected pack. The `en-fa` pack includes `en` and `fa`; the app language selector changes the language for the next session. TinyASR validates model format and available language when a recording is started and reports load errors in the app.
+`TAYPZA_TINYASR_LANGUAGE` accepts `auto` (the default), `en`, or `fa`. The `en-fa` pack includes `en` and `fa`. In Auto mode, Taypza buffers the start of the recording and runs TinyASR's bundled offline `tinylid` detector (`tinylid_detect` / `tinylid_restrict` over the first speech audio, via `silero_vad.onnx`) to choose between `fa` and `en`, then loads the recognizer with that single language and replays the buffered audio. If `tinylid.bin` is missing or detection is unavailable, Auto falls back to the previous confident language or English; manual `en`/`fa` modes do not need the detector file.
+
+TinyASR API version 10 recognizes exactly one language per session and never guesses the language. The language is fixed for the whole dictation session; changing language requires a new session. Taypza therefore does not switch languages mid-session, and mixed Persian-English sentences use the selected session language (the `en-fa` model preserves common English technical terms in Persian speech, but sentence-level language switching inside one session is not supported by TinyASR). TinyASR validates model format and available language when a recording is started and reports load errors in the app.
 
 ## Per-user data and legacy migration
 
@@ -157,6 +165,8 @@ This preserves existing settings and previously downloaded ASR/VAD files, includ
 
 ## Boundary and ownership
 
-The Rust static library wraps the pinned official `include/tinyasr.h` API. It owns model/session handles, calls `tinyasr_session_push` and `tinyasr_session_finish`, and copies each object-owned JSON result to a Go-provided output buffer before another TinyASR call. Go owns configuration, the bounded streaming queue, JSON event translation, and session text state. It copies each callback-owned audio chunk (at most 320 mono float samples) into a 64-chunk queue; a worker makes one CGO call per chunk, and no Go memory is retained by Rust.
+The Rust static library wraps the pinned official `include/tinyasr.h` API. It owns model/session handles, calls `tinyasr_session_push` and `tinyasr_session_finish`, and copies each object-owned JSON result to a Go-provided output buffer before another TinyASR call. Go owns configuration, the bounded streaming queue, JSON event translation, and session text state. It copies each callback-owned audio chunk (at most 320 mono float samples) into a 64-chunk queue; a worker makes one CGO call per chunk, and no Go memory is retained by Rust. The same static archive also exports the pinned `include/tinylid.h` C API; the Go native adapter calls `tinylid_load`, `tinylid_set_vad`, `tinylid_speech`, `tinylid_predict`, and `tinylid_restrict` directly. The tinylid model is loaded lazily once per process (about 4.4 MB on disk, about 31 MB dequantized in memory), reused across Auto sessions, and freed on shutdown.
 
-TinyASR `partial` events update replaceable preview only. `commit` events append to final text with unique session IDs. `replace` events are surfaced as errors and never rewrite already committed text. Recognition is separate from text injection: on Windows, `internal/injection` inserts only committed text into the captured foreground window and aborts on focus changes; global hotkeys are also Windows-only. Neither behavior belongs to the TinyASR integration layer.
+Language selection lives in platform-independent `internal/langselect`: it validates `auto`/`en`/`fa`, buffers up to 2.5 s of audio, checks at 0.8 s and then every 0.4 s, requires 0.65 confidence to decide early (0.55 on the final window; below that it falls back), and decides once per session so noisy partials cannot switch languages. `internal/asr.Stream` emits a `language` event, loads the recognizer with the chosen code, and replays buffered audio in order before processing live chunks.
+
+TinyASR `partial` events update replaceable preview only. `commit` events append to final text with unique session IDs. `replace` events are surfaced as errors and never rewrite already committed text. Recognition is separate from text injection: on Windows, `internal/injection` inserts only committed text into the captured foreground window and aborts on focus changes. The fast path saves the clipboard, writes plain Unicode text, sends `Ctrl+V`, waits for the target to consume it, and restores the clipboard; if clipboard contents cannot be preserved safely, it posts `WM_CHAR` to the focused control; final fallback is Unicode `SendInput` with the proven 10 ms Notepad pacing. Every path re-checks the foreground window. Global hotkeys are also Windows-only. Neither behavior belongs to the TinyASR integration layer.

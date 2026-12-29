@@ -19,7 +19,7 @@ type Settings struct {
 }
 
 func Defaults() Settings {
-	return Settings{Language: "en", Hotkey: "Ctrl+Shift+Space", Theme: "system"}
+	return Settings{Language: "auto", Hotkey: "Ctrl+Shift+Space", Theme: "system"}
 }
 
 // DefaultPath returns the settings file location inside Taypza's data
@@ -29,8 +29,8 @@ func DefaultPath() (string, error) {
 }
 
 func (s Settings) Validate() error {
-	if s.Language != "en" && s.Language != "fa" {
-		return errors.New("language must be en or fa")
+	if s.Language != "auto" && s.Language != "en" && s.Language != "fa" {
+		return errors.New("language must be auto, en, or fa")
 	}
 	if s.Theme != "system" && s.Theme != "light" && s.Theme != "dark" {
 		return errors.New("theme must be system, light, or dark")

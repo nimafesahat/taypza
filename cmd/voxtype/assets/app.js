@@ -21,15 +21,17 @@ async function refresh() {
       error: `Microphone error: ${snapshot.error}`,
     };
     $("state").textContent = stateText[snapshot.state] || `Unknown microphone state: ${snapshot.state}`;
+    const languageName = (code) => code === "fa" ? "Persian" : "English";
+    const detected = snapshot.language === "auto" && snapshot.detectedLanguage ? ` · Detected: ${languageName(snapshot.detectedLanguage)}` : "";
     const inferenceText = {
       idle: "TinyASR idle",
       loading: "Loading local TinyASR model…",
-      ready: `TinyASR listening · ${snapshot.sampleRate} Hz mono`,
+      ready: `TinyASR listening · ${snapshot.sampleRate} Hz mono${detected}`,
       stopping: "Finishing recognition…",
       error: `TinyASR error: ${snapshot.inferenceError || "unknown error"}`,
     };
     $("inference").textContent = inferenceText[snapshot.inferenceState] || `Unknown TinyASR state: ${snapshot.inferenceState}`;
-    $("language").value = snapshot.language || "en";
+    $("language").value = snapshot.language || "auto";
     $("action").textContent = recording ? "Stop microphone" : snapshot.state === "error" ? "Retry microphone" : "Start microphone";
     $("record").disabled = active;
     $("preview").textContent = snapshot.preview || "Speak to see a temporary hypothesis…";

@@ -11,7 +11,8 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
- * SetLanguage selects one language code for the next streaming session.
+ * SetLanguage selects the language mode for the next streaming session:
+ * "auto" detects Persian or English from audio, "en" and "fa" are manual.
  * @param {string} language
  * @returns {$CancellablePromise<void>}
  */

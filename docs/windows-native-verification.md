@@ -20,21 +20,63 @@ case startup reports the registration error.
 
 On Start, the service captures the foreground window handle and a session
 generation. On every final TinyASR commit, the Windows injector checks that the
-captured handle is still a valid foreground window and sends UTF-16 keyboard
-events with `SendInput` and `KEYEVENTF_UNICODE`. It does not activate or focus a
-window. Partial hypotheses never reach the injector. Each commit is sent at
-the target's current caret, so Taypza does not restore an old selection or
-replace user edits. A focus change is reported as an insertion error and is
-not retried into another application.
+captured handle is still a valid foreground window and never activates or
+focuses another window. Partial hypotheses never reach the injector. Each
+commit is inserted at the target's current caret, so Taypza does not restore an
+old selection or replace user edits. A focus change is reported as an insertion
+error and is not retried into another application.
 
-Windows 11 Notepad (`RichEditD2DPT`) repeats or drops characters when
-`KEYEVENTF_UNICODE` events arrive in a burst, so the injector sends one
-character per `SendInput` call with a 10 ms gap and re-checks the foreground
-window before every character. The historical interactive verification below
-covers Persian, English, punctuation, spaces, and manual editing in Chrome,
-Notepad, and VS Code. The rebrand changed startup metadata, resources, UI
-styling, data paths/migration, and environment variable names; it did not
-change these hotkey, audio, TinyASR, or injection pipelines.
+Production injector paths, in order:
+
+1. **Clipboard paste with restore** (fast path): saves all clipboard formats that
+   can be preserved safely, writes plain UTF-16 text as `CF_UNICODETEXT`, sends
+   `Ctrl+V` through `SendInput`, waits 200 ms for the target to consume it, and
+   restores the original clipboard. If the clipboard contains image/GDI formats
+   that cannot be preserved safely, or is busy, this path is skipped without
+   modifying the clipboard.
+2. **Direct `WM_CHAR` posting** (fallback, no clipboard side effects): posts
+   each UTF-16 code unit to the foreground window's focused child control after
+   verifying the child's root window is the captured target. This is fast and
+   exact in Notepad, Chrome, and VS Code, but target processing is asynchronous.
+3. **Unicode `SendInput`** (last resort): one UTF-16 code unit per call with a
+   10 ms gap and a foreground check per character. This is the proven Notepad
+   `RichEditD2DPT`-safe behavior.
+
+Benchmarks on the native Windows 11 host showed why batching `SendInput` alone
+is not a fix: Chrome and VS Code accepted a single-batch `SendInput` stream
+exactly, but Notepad corrupted bursts of 2, 4, 8, 32, and 1000 characters even
+with 10 ms between batches; only one character per `SendInput` with a 10 ms gap
+was exact (~84-92 characters/s). The clipboard paste path inserts 100, 500, and
+1000 characters exactly in about 0.23 s (the fixed settle/drain time), about
+4,400 characters/s for 1,000 characters, while restoring a sentinel clipboard
+value. The historical interactive verification below covers Persian, English,
+punctuation, spaces, and manual editing in Chrome, Notepad, and VS Code; those
+injection paths have now been replaced by the faster paths above.
+
+Language mode defaults to Auto. The service loads the optional `tinylid.bin`
+model lazily on the first Auto session, reuses it across sessions, and closes it
+on shutdown. The stream buffers the start of speech, runs TinyASR's offline
+`tinylid` detector restricted to `en,fa`, emits the chosen language for the UI,
+loads the recognizer with that one language, and replays the buffered audio in
+order. TinyASR API version 10 requires exactly one language per session, so the
+choice is fixed for a session; manual `en` and `fa` overrides remain available.
+
+### Fast injection and auto-language verification (2026-12-29)
+
+Native Windows 11 host (same i5/16 GB machine), real models from
+`%AppData%\Taypza\models\` plus the downloaded `tinylid.bin` (4,443,098 bytes).
+
+| Item | Result |
+| --- | --- |
+| Baseline `SendInput` one character per call + 10 ms | Notepad exact for 98 characters in 1,068-1,167 ms (~84-92 characters/s); 500 characters measured ~5.53 s send time (~90 characters/s); 1,000 characters measured ~11.0 s send time (~91 characters/s). |
+| Batched `SendInput` | Chrome and VS Code accepted a single batch exactly (98 characters in 51 ms / 69 ms); Notepad corrupted batch sizes 2, 4, 8, 32, 64, 128, and 1000 even with 10-30 ms pauses. |
+| Direct `WM_CHAR` posting | Exact in Notepad, Chrome, and VS Code for 100 characters; Notepad still needs ~2-3 ms per character to process posted messages (1,000 characters applied in ~2.8 s). |
+| Production clipboard-paste path | Exact equality in Notepad, Chrome, and VS Code for 100, 500, and 1,000-character English text, Persian-only, mixed Persian-English, and numbers/punctuation (plus emoji and Persian in Notepad); insertion call ~0.23 s and applied ~0.20-0.27 s for all lengths. Clipboard sentinel restored after insertion. |
+| Emoji / Unicode | Emoji surrogate pair and Persian text exact in Notepad, Chrome, and VS Code. Notepad stores a pasted newline as CR; the UTF-16 conversion unit test covers surrogate pairs and newlines. |
+| Language detection fixtures | `fa.wav`, `en.wav`, trimmed 0.9 s, longer with pauses, and low-noise variants: 8/8 real-audio cases correct at both full length and the 0.8 s window (16/16 predictions); confidence 0.53-0.99, latency 6-9 ms per 0.8 s buffer and 45-52 ms for a 6 s buffer; model load ~43-65 ms. |
+| Auto end-to-end (real model) | Persian `fa.wav` selected `fa` and committed `کارمند`; English `en.wav` selected `en` and committed `Wiki's fair.` (verified on Linux and with the native Windows test executable linked by lld). |
+| Regression commands | `go test -count=1 ./...`, `go test -count=1 -tags tinyasr ./...`, `go vet ./...`, Rust tests (5/5), Windows cross-build of all test packages and a native Windows test executable with `scripts/windows-mingw-cc` and `lld`, plus Linux (`taypza-linux`) and Windows (`taypza.exe`, 13,135,872 bytes) production builds. |
+| Limitations | One language per session (TinyASR API v10); mixed-language speech cannot switch per sentence. Very short/noisy speech below the confidence threshold falls back to the previous confident language or English. Clipboard paste assumes the target supports `Ctrl+V`; the `WM_CHAR`/`SendInput` fallbacks cover other controls. |
 
 The Windows audio source is a separate `windows && cgo` implementation of the
 existing `audio.Source` interface. It uses the already-present `malgo`

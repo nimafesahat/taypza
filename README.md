@@ -6,11 +6,11 @@
 
 **Speak. Type. Done.** · **Fast, private, offline speech-to-text.**
 
-Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized text is inserted once into the foreground application with Unicode `SendInput`, preserving your own edits and refusing to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
+Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized text is inserted once into the foreground application through a fast clipboard-paste path that restores your previous clipboard, with direct `WM_CHAR` and Unicode `SendInput` fallbacks. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
 
 - **Private by default:** audio stays on the device in a bounded in-memory queue and is not written to disk.
 - **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza never downloads them at startup.
-- **English and Persian:** the `en-fa` pack and app language selector cover both languages.
+- **Automatic language detection:** the default `Auto` mode uses TinyASR's bundled offline `tinylid` model to identify Persian or English from audio before recognition. Manual Persian and English modes remain available in the language selector.
 - **Focused workflow:** Windows global shortcuts (`Ctrl+Shift+Space` to start, `Ctrl+Shift+F11` to stop by default) and manual-edit-preserving text insertion.
 
 ## Development
@@ -27,9 +27,9 @@ task build
 
 ## Models, data, and migration
 
-Taypza stores its per-user data under `<os.UserConfigDir>/Taypza` — `~/.config/Taypza` on Linux (or `$XDG_CONFIG_HOME/Taypza`) and `%AppData%\Taypza` on Windows. Recognizer and VAD files live in its `models/` subdirectory by default. `TAYPZA_DATA_DIR` overrides the data root (legacy `VOXTYPE_DATA_DIR` is accepted as a fallback).
+Taypza stores its per-user data under `<os.UserConfigDir>/Taypza` — `~/.config/Taypza` on Linux (or `$XDG_CONFIG_HOME/Taypza`) and `%AppData%\Taypza` on Windows. Recognizer, VAD, and language-detection files live in its `models/` subdirectory by default (`en-fa.tzf`, `silero_vad.onnx`, and `tinylid.bin`). `TAYPZA_DATA_DIR` overrides the data root (legacy `VOXTYPE_DATA_DIR` is accepted as a fallback).
 
-On startup, Taypza performs a copy-only migration from legacy `VoiceType` and `voxtype` data directories (config, cache, and Linux XDG data locations). It copies `settings.json` and `models/**`, never modifies or deletes the old directories, never overwrites existing Taypza files, and safely skips files already migrated if a previous run was interrupted. Model downloads, manual environment overrides (`TAYPZA_TINYASR_MODEL`, `TAYPZA_TINYASR_VAD`, `TAYPZA_TINYASR_LANGUAGE` and their legacy `VOXTYPE_*` aliases), and model file formats are unchanged. See [model setup](docs/native-build.md) for the full environment-variable table and download instructions.
+On startup, Taypza performs a copy-only migration from legacy `VoiceType` and `voxtype` data directories (config, cache, and Linux XDG data locations). It copies `settings.json` and `models/**`, never modifies or deletes the old directories, never overwrites existing Taypza files, and safely skips files already migrated if a previous run was interrupted. Model file formats and manual environment overrides (`TAYPZA_TINYASR_MODEL`, `TAYPZA_TINYASR_VAD`, `TAYPZA_TINYASR_LANGUAGE`, `TAYPZA_TINYLID_MODEL` and their legacy `VOXTYPE_*` aliases) are preserved. See [model setup](docs/native-build.md) for the full environment-variable table and download instructions.
 
 ## Branding assets
 

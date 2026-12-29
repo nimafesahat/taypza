@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"sync"
+
+	"voxtype/internal/langselect"
 )
 
 const (
@@ -27,12 +29,6 @@ const (
 	StreamStopping StreamState = "stopping"
 	StreamError    StreamState = "error"
 )
-
-type Config struct {
-	ModelPath string
-	VADPath   string
-	Language  string
-}
 
 type StreamStatus struct {
 	State StreamState
@@ -75,8 +71,30 @@ func (s *Stream) Start() error {
 	if s.engine == nil {
 		return s.setError(ErrUnavailable)
 	}
-	if err := s.engine.Load(s.config.ModelPath, s.config.VADPath, s.config.Language); err != nil {
-		return s.setError(fmt.Errorf("load TinyASR model: %w", err))
+
+	auto := langselect.Normalize(s.config.Language) == langselect.Auto
+	var selector *langselect.Selector
+	if auto {
+		if s.config.Detector == nil {
+			// No detector is available (for example a build without the native
+			// library or a missing tinylid file). Use the fallback immediately
+			// so dictation still works.
+			fallback := langselect.ForceDecision(s.config.AutoFallback)
+			if err := s.engine.Load(s.config.ModelPath, s.config.VADPath, fallback.Language); err != nil {
+				return s.setError(fmt.Errorf("load TinyASR model: %w", err))
+			}
+			s.emit([]Event{{Kind: Language, Text: fallback.Language}})
+		} else {
+			selector = langselect.NewSelector(langselect.Options{
+				Detector: s.config.Detector,
+				Fallback: s.config.AutoFallback,
+			})
+		}
+	} else {
+		language := langselect.Normalize(s.config.Language)
+		if err := s.engine.Load(s.config.ModelPath, s.config.VADPath, language); err != nil {
+			return s.setError(fmt.Errorf("load TinyASR model: %w", err))
+		}
 	}
 
 	s.mu.Lock()
@@ -85,7 +103,7 @@ func (s *Stream) Start() error {
 	s.state = StreamReady
 	queue, done := s.queue, s.done
 	s.mu.Unlock()
-	go s.run(queue, done)
+	go s.run(queue, done, selector)
 	return nil
 }
 
@@ -152,14 +170,50 @@ func (s *Stream) Stop() error {
 	return nil
 }
 
-func (s *Stream) run(queue <-chan []float32, done chan<- struct{}) {
+func (s *Stream) run(queue <-chan []float32, done chan<- struct{}, selector *langselect.Selector) {
 	defer close(done)
 	// Queue saturation is recorded as a stream error so callers are told that
 	// the newest chunk was rejected. It must not cause already accepted chunks
 	// to be thrown away: drain those chunks and finish the native session.
 	var inferenceFailed bool
+	loaded := selector == nil
+
+	// startWithDecision loads the recognizer once the language is known and
+	// replays every buffered sample in order so no speech is lost.
+	startWithDecision := func(decision langselect.Decision) bool {
+		if loaded {
+			return true
+		}
+		if err := s.engine.Load(s.config.ModelPath, s.config.VADPath, decision.Language); err != nil {
+			s.notifyError(fmt.Errorf("load TinyASR model: %w", err))
+			inferenceFailed = true
+			return false
+		}
+		loaded = true
+		s.emit([]Event{{Kind: Language, Text: decision.Language, Confidence: decision.Confidence}})
+		for offset := 0; offset < len(decision.Audio); offset += maxAudioChunk {
+			end := min(offset+maxAudioChunk, len(decision.Audio))
+			events, err := s.engine.Push(decision.Audio[offset:end])
+			if err != nil {
+				s.notifyError(fmt.Errorf("TinyASR inference: %w", err))
+				inferenceFailed = true
+				return false
+			}
+			s.emit(events)
+		}
+		return true
+	}
+
 	for samples := range queue {
 		if inferenceFailed {
+			continue
+		}
+		if selector != nil && !selector.Decided() {
+			decision, decided := selector.Push(samples)
+			if !decided {
+				continue
+			}
+			startWithDecision(decision)
 			continue
 		}
 		events, err := s.engine.Push(samples)
@@ -171,7 +225,11 @@ func (s *Stream) run(queue <-chan []float32, done chan<- struct{}) {
 		s.emit(events)
 	}
 
-	if !inferenceFailed {
+	if selector != nil && !selector.Decided() && !inferenceFailed {
+		decision, _ := selector.Finish()
+		startWithDecision(decision)
+	}
+	if !inferenceFailed && loaded {
 		events, err := s.engine.Finish()
 		if err != nil {
 			s.notifyError(fmt.Errorf("finish TinyASR session: %w", err))

@@ -8,6 +8,7 @@ import (
 	"voxtype/internal/asr"
 	"voxtype/internal/audio"
 	"voxtype/internal/injection"
+	"voxtype/internal/langselect"
 )
 
 func TestStatusReturnsIdleSessionSnapshot(t *testing.T) {
@@ -179,5 +180,55 @@ func TestServicePreservesFocusChangeInsertionFailure(t *testing.T) {
 	}
 	if status.InferenceState != asr.StreamError || !strings.Contains(status.InferenceError, injection.ErrFocusChanged.Error()) {
 		t.Fatalf("focus-change insertion failure was lost on Stop: %+v", status)
+	}
+}
+
+type autoDetector struct {
+	prediction langselect.Prediction
+	loads      int
+	closes     int
+}
+
+func (d *autoDetector) Load(string, string) error {
+	d.loads++
+	return nil
+}
+func (d *autoDetector) Detect([]float32) (langselect.Prediction, error) {
+	return d.prediction, nil
+}
+func (d *autoDetector) Close() error {
+	d.closes++
+	return nil
+}
+
+func TestServiceAutoModePublishesDetectedLanguageAndReusesDetector(t *testing.T) {
+	source := &testSource{}
+	detector := &autoDetector{prediction: langselect.Prediction{Language: "fa", Confidence: 0.9}}
+	service := NewServiceWithComponents(source, nil, &testEngine{}, asr.Config{ModelPath: "m", VADPath: "v", LidModelPath: "lid", Language: langselect.Auto})
+	service.detector = detector
+	for session := 0; session < 2; session++ {
+		if err := service.Start(); err != nil {
+			t.Fatal(err)
+		}
+		chunk := make([]float32, 320)
+		for i := 0; i < 40; i++ {
+			source.callbacks.Chunk(audio.Chunk{SampleRate: audio.SampleRate, Samples: chunk})
+		}
+		status, err := service.Stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Language != langselect.Auto || status.DetectedLanguage != "fa" {
+			t.Fatalf("session %d status = %+v", session, status)
+		}
+	}
+	if detector.loads != 1 {
+		t.Fatalf("detector loads = %d, want 1 reused load", detector.loads)
+	}
+	if err := service.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if detector.closes != 1 {
+		t.Fatalf("detector closes = %d, want 1", detector.closes)
 	}
 }

@@ -9,8 +9,8 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
-		EnvModelPath, EnvVADPath, EnvLanguage,
-		LegacyEnvModelPath, LegacyEnvVADPath, LegacyEnvLanguage,
+		EnvModelPath, EnvVADPath, EnvLanguage, EnvLidPath,
+		LegacyEnvModelPath, LegacyEnvVADPath, LegacyEnvLanguage, LegacyEnvLidPath,
 	} {
 		t.Setenv(key, "")
 	}
@@ -20,9 +20,10 @@ func TestDefaultConfigAllowsEnvironmentOverrides(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv(EnvModelPath, "/models/custom.tzf")
 	t.Setenv(EnvVADPath, "/models/custom-vad.onnx")
+	t.Setenv(EnvLidPath, "/models/custom-lid.bin")
 	t.Setenv(EnvLanguage, "fa")
 	config := DefaultConfig()
-	if config.ModelPath != "/models/custom.tzf" || config.VADPath != "/models/custom-vad.onnx" || config.Language != "fa" {
+	if config.ModelPath != "/models/custom.tzf" || config.VADPath != "/models/custom-vad.onnx" || config.LidModelPath != "/models/custom-lid.bin" || config.Language != "fa" {
 		t.Fatalf("environment config = %+v", config)
 	}
 }
@@ -31,9 +32,10 @@ func TestDefaultConfigSupportsLegacyEnvironmentAliases(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv(LegacyEnvModelPath, "/legacy/model.tzf")
 	t.Setenv(LegacyEnvVADPath, "/legacy/vad.onnx")
+	t.Setenv(LegacyEnvLidPath, "/legacy/lid.bin")
 	t.Setenv(LegacyEnvLanguage, "fa")
 	config := DefaultConfig()
-	if config.ModelPath != "/legacy/model.tzf" || config.VADPath != "/legacy/vad.onnx" || config.Language != "fa" {
+	if config.ModelPath != "/legacy/model.tzf" || config.VADPath != "/legacy/vad.onnx" || config.LidModelPath != "/legacy/lid.bin" || config.Language != "fa" {
 		t.Fatalf("legacy environment config = %+v", config)
 	}
 
@@ -52,7 +54,7 @@ func TestDefaultConfigUsesTaypzaDataDirWithoutCreatingModelFiles(t *testing.T) {
 	t.Setenv("TAYPZA_DATA_DIR", dir)
 	t.Setenv("VOXTYPE_DATA_DIR", "")
 	config := DefaultConfig()
-	if config.ModelPath != filepath.Join(dir, "models", "en-fa.tzf") || config.VADPath != filepath.Join(dir, "models", "silero_vad.onnx") || config.Language != "en" {
+	if config.ModelPath != filepath.Join(dir, "models", "en-fa.tzf") || config.VADPath != filepath.Join(dir, "models", "silero_vad.onnx") || config.LidModelPath != filepath.Join(dir, "models", "tinylid.bin") || config.Language != "auto" {
 		t.Fatalf("default config = %+v", config)
 	}
 	if _, err := os.Stat(filepath.Dir(config.ModelPath)); !os.IsNotExist(err) {

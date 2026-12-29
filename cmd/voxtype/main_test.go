@@ -23,10 +23,12 @@ func TestEmbeddedAssetsServeMainUI(t *testing.T) {
 		{path: "/", wantBody: "<title>Taypza</title>", wantStatus: http.StatusOK},
 		{path: "/", wantBody: "Speak. Type. Done.", wantStatus: http.StatusOK},
 		{path: "/", wantBody: "Fast, private, offline speech-to-text.", wantStatus: http.StatusOK},
+		{path: "/", wantBody: `<option value="auto">Auto · Detect language</option>`, wantStatus: http.StatusOK},
 		{path: "/", wantBody: `class="mark" src="/taypza-app-icon.png"`, wantStatus: http.StatusOK},
 		{path: "/app.js", wantBody: "Start microphone", wantStatus: http.StatusOK},
 		{path: "/app.js", wantBody: "Unable to refresh Taypza status", wantStatus: http.StatusOK},
 		{path: "/app.js", wantBody: "window.scrollTo(0, 0)", wantStatus: http.StatusOK},
+		{path: "/app.js", wantBody: "Detected: ${languageName(snapshot.detectedLanguage)}", wantStatus: http.StatusOK},
 		{path: "/style.css", wantBody: ".shell", wantStatus: http.StatusOK},
 		{path: "/style.css", wantBody: "--brand-purple", wantStatus: http.StatusOK},
 		{path: "/style.css", wantBody: "body.light", wantStatus: http.StatusOK},
@@ -34,6 +36,7 @@ func TestEmbeddedAssetsServeMainUI(t *testing.T) {
 		{path: "/taypza-symbol.svg", wantBody: "<svg", wantStatus: http.StatusOK},
 		{path: "/taypza-symbol.svg", wantBody: "Taypza symbol", wantStatus: http.StatusOK},
 		{path: "/bindings/voxtype/internal/app/service.js", wantBody: "export function Status()", wantStatus: http.StatusOK},
+		{path: "/bindings/voxtype/internal/app/models.js", wantBody: `this["detectedLanguage"] = undefined;`, wantStatus: http.StatusOK},
 		{path: "/wails/runtime.js", wantBody: "Call", wantStatus: http.StatusOK},
 	}
 

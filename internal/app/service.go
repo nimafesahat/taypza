@@ -3,42 +3,47 @@ package app
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"voxtype/internal/asr"
 	"voxtype/internal/audio"
 	"voxtype/internal/dictation"
 	"voxtype/internal/injection"
+	"voxtype/internal/langselect"
 )
 
 type Service struct {
-	opMu         sync.Mutex
-	mu           sync.RWMutex
-	session      *dictation.Session
-	recorder     *audio.Recorder
-	engine       asr.Engine
-	modelConfig  asr.Config
-	audioSink    audio.Sink
-	injector     injection.Injector
-	target       injection.Target
-	hasTarget    bool
-	stream       *asr.Stream
-	inference    asr.StreamState
-	inferenceErr string
+	opMu             sync.Mutex
+	mu               sync.RWMutex
+	session          *dictation.Session
+	recorder         *audio.Recorder
+	engine           asr.Engine
+	modelConfig      asr.Config
+	audioSink        audio.Sink
+	injector         injection.Injector
+	target           injection.Target
+	hasTarget        bool
+	stream           *asr.Stream
+	inference        asr.StreamState
+	inferenceErr     string
+	detector         asr.LanguageDetector
+	detectorLoaded   bool
+	detectedLanguage string
+	lastAutoLanguage string
 }
 
 type Status struct {
-	State          audio.State     `json:"state"`
-	Error          string          `json:"error,omitempty"`
-	SampleRate     int             `json:"sampleRate"`
-	Channels       int             `json:"channels"`
-	InferenceState asr.StreamState `json:"inferenceState"`
-	InferenceError string          `json:"inferenceError,omitempty"`
-	Language       string          `json:"language"`
-	Preview        string          `json:"preview"`
-	Committed      string          `json:"committed"`
-	Commits        int             `json:"commits"`
+	State            audio.State     `json:"state"`
+	Error            string          `json:"error,omitempty"`
+	SampleRate       int             `json:"sampleRate"`
+	Channels         int             `json:"channels"`
+	InferenceState   asr.StreamState `json:"inferenceState"`
+	InferenceError   string          `json:"inferenceError,omitempty"`
+	Language         string          `json:"language"`
+	DetectedLanguage string          `json:"detectedLanguage,omitempty"`
+	Preview          string          `json:"preview"`
+	Committed        string          `json:"committed"`
+	Commits          int             `json:"commits"`
 }
 
 func NewService() *Service {
@@ -60,6 +65,7 @@ func NewServiceWithInjector(source audio.Source, sink audio.Sink, engine asr.Eng
 		modelConfig: modelConfig,
 		audioSink:   sink,
 		injector:    injector,
+		detector:    asr.NewLanguageDetector(),
 		inference:   asr.StreamIdle,
 	}
 	s.recorder = audio.NewRecorder(source, s.onAudio)
@@ -72,8 +78,12 @@ func (s *Service) Status() Status {
 	s.mu.RLock()
 	inference, inferenceErr := s.inference, s.inferenceErr
 	language := s.modelConfig.Language
+	detectedLanguage := s.detectedLanguage
 	stream := s.stream
 	s.mu.RUnlock()
+	if language != langselect.Auto {
+		detectedLanguage = ""
+	}
 	if stream != nil {
 		streamStatus := stream.Status()
 		if streamStatus.Error != "" {
@@ -83,24 +93,26 @@ func (s *Service) Status() Status {
 		}
 	}
 	return Status{
-		State:          audioStatus.State,
-		Error:          audioStatus.Error,
-		SampleRate:     audioStatus.SampleRate,
-		Channels:       audioStatus.Channels,
-		InferenceState: inference,
-		InferenceError: inferenceErr,
-		Language:       language,
-		Preview:        dictationStatus.Preview,
-		Committed:      dictationStatus.Committed,
-		Commits:        dictationStatus.Commits,
+		State:            audioStatus.State,
+		Error:            audioStatus.Error,
+		SampleRate:       audioStatus.SampleRate,
+		Channels:         audioStatus.Channels,
+		InferenceState:   inference,
+		InferenceError:   inferenceErr,
+		Language:         language,
+		DetectedLanguage: detectedLanguage,
+		Preview:          dictationStatus.Preview,
+		Committed:        dictationStatus.Committed,
+		Commits:          dictationStatus.Commits,
 	}
 }
 
-// SetLanguage selects one language code for the next streaming session.
+// SetLanguage selects the language mode for the next streaming session:
+// "auto" detects Persian or English from audio, "en" and "fa" are manual.
 func (s *Service) SetLanguage(language string) error {
-	language = strings.TrimSpace(language)
-	if language == "" || strings.ContainsAny(language, ",; |+") {
-		return errors.New("select exactly one TinyASR language")
+	mode := langselect.Normalize(language)
+	if err := langselect.Validate(mode); err != nil {
+		return err
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -108,7 +120,8 @@ func (s *Service) SetLanguage(language string) error {
 		return errors.New("language can only be changed while microphone capture is idle")
 	}
 	s.mu.Lock()
-	s.modelConfig.Language = language
+	s.modelConfig.Language = mode
+	s.detectedLanguage = ""
 	s.mu.Unlock()
 	return nil
 }
@@ -132,9 +145,29 @@ func (s *Service) Start() error {
 	}
 	s.mu.Lock()
 	s.target, s.hasTarget = target, hasTarget
+	config := s.modelConfig
+	s.detectedLanguage = ""
+	fallback := s.lastAutoLanguage
+	detector := s.detector
+	detectorLoaded := s.detectorLoaded
 	s.mu.Unlock()
+	config.AutoFallback = fallback
+	if langselect.Normalize(config.Language) == langselect.Auto {
+		if detector == nil || detectorLoaded {
+			config.Detector = detector
+		} else if err := detector.Load(config.LidModelPath, config.VADPath); err != nil {
+			// Keep dictation usable without the optional language model: Auto
+			// falls back to the configured fallback language.
+			config.Detector = nil
+		} else {
+			s.mu.Lock()
+			s.detectorLoaded = true
+			s.mu.Unlock()
+			config.Detector = detector
+		}
+	}
 	s.setInference(asr.StreamLoading, "")
-	stream := asr.NewStream(s.engine, s.modelConfig, s.onRecognitionEvent, s.onInferenceError)
+	stream := asr.NewStream(s.engine, config, s.onRecognitionEvent, s.onInferenceError)
 	if err := stream.Start(); err != nil {
 		_, _ = s.session.Stop()
 		s.clearTarget()
@@ -208,10 +241,17 @@ func (s *Service) ServiceShutdown() error {
 	s.mu.RLock()
 	stream := s.stream
 	s.mu.RUnlock()
-	if s.recorder.Status().State == audio.Idle && stream == nil {
-		return nil
+	var err error
+	if s.recorder.Status().State != audio.Idle || stream != nil {
+		_, err = s.stopLocked()
 	}
-	_, err := s.stopLocked()
+	s.mu.Lock()
+	detector := s.detector
+	s.detectorLoaded = false
+	s.mu.Unlock()
+	if detector != nil {
+		err = errors.Join(err, detector.Close())
+	}
 	return err
 }
 
@@ -259,6 +299,13 @@ func (s *Service) onRecognitionEvent(event asr.Event) {
 		}
 	case asr.Replace:
 		s.onInferenceError(errors.New("TinyASR returned a full-context replacement; committed text was preserved"))
+	case asr.Language:
+		s.mu.Lock()
+		s.detectedLanguage = event.Text
+		if event.Confidence > 0 {
+			s.lastAutoLanguage = event.Text
+		}
+		s.mu.Unlock()
 	}
 }
 

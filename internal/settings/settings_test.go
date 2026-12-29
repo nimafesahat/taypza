@@ -18,6 +18,12 @@ func TestDefaultPathUsesTaypzaDataDirectory(t *testing.T) {
 	}
 }
 
+func TestDefaultsUseAutoLanguage(t *testing.T) {
+	if got := Defaults().Language; got != "auto" {
+		t.Fatalf("default language = %q, want auto", got)
+	}
+}
+
 func TestSaveLoadAndValidation(t *testing.T) {
 	p := t.TempDir() + "/config/settings.json"
 	s := Defaults()
