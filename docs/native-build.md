@@ -37,7 +37,7 @@ for size in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
 done
 ```
 
-## Windows 11 x64 build
+## Windows 10/11 x64 build
 
 Windows uses the GNU/MinGW toolchain consistently: Go CGo invokes MinGW GCC, and Rust targets `x86_64-pc-windows-gnu`. The MSVC Rust target is not mixed with the GCC CGo linker. The implementation and cross-build were verified with Go 1.27.4, Rust 1.101.0, MinGW-w64 GCC 13.2 POSIX, MinGW binutils 2.41.90, and LLVM lld 23.1.8. On a native Windows 11 machine, install the matching MSYS2 MinGW-w64 x64 POSIX GCC/binutils toolchain and add its `mingw64/bin` directory to `PATH`. Also install Go 1.27.4, Rust 1.101.0, Wails v3.2.0, and the Rust GNU target:
 
@@ -84,6 +84,27 @@ wails3 generate syso -arch amd64 \
 `task syso` runs this command, and `task build` runs it before the final Go link. The generated `cmd/voxtype/taypza_windows_amd64.syso` is automatically included by Go for Windows amd64 builds. It is intentionally excluded from version control and source archives: the checked-in icon, manifest, and version metadata are the authoritative inputs, while the `.syso` is reproducibly generated during the build. Run `task syso` before invoking `go build` directly for Windows; `task build` handles this automatically. It contains the multi-size icon (16, 24, 32, 48, 64, 128, and 256 px) as resource ID `3` (matching Wails' `NewIconFromResource(..., 3)` window icon lookup), the application manifest, and the VersionInfo strings (`ProductName=Taypza`, `FileDescription=Taypza — Speak. Type. Done.`, `OriginalFilename=taypza.exe`, version `0.1.0.0`). `TestWindowsResourceFileContainsIconAndTaypzaMetadata` checks those resources.
 
 WSL2 cross-compilation uses `GOOS=windows GOARCH=amd64 CGO_ENABLED=1` and `CC="sh $PWD/scripts/windows-mingw-cc"` (with `CXX=x86_64-w64-mingw32-g++`). Cross-compiled Rust tests use `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc"`. Cross-compilation alone does not validate WASAPI, hotkey registration, `SendInput`, Windows focus, UIPI, or model-file access under Windows. Where WSL interop is available, the resulting Windows test executables can be run natively on the Windows host for model-load and inference checks.
+
+## Windows release packaging
+
+After installing the documented Go 1.27+, Rust, Wails v3.2.0, MinGW-w64/LLVM toolchain, and Task runner, install NSIS and `curl` in the WSL/Ubuntu environment:
+
+```sh
+sudo apt update
+sudo apt install nsis curl zip
+```
+
+From the repository root, run:
+
+```sh
+make package-windows
+```
+
+The script sets the Windows x64 cross-build environment, runs the authoritative `task build`, downloads Microsoft's official WebView2 Evergreen Bootstrapper, and creates both the per-user NSIS installer and the portable ZIP under `bin/release/`. If `bin/taypza.exe` already exists and you only want to package it, run `./scripts/package-windows.sh --no-build`.
+
+The installer installs under `%LOCALAPPDATA%\Programs\Taypza`, creates Start Menu and Desktop shortcuts, installs/updates WebView2, and registers an uninstaller. Uninstall deliberately preserves `%APPDATA%\Taypza` so user settings and models are not lost. The portable launcher sets `TAYPZA_DATA_DIR` to its own `data/` directory, keeping portable data isolated from the installed app.
+
+The recognizer, VAD, and language-detector model files are not included in either distribution. They have separate upstream distribution terms; users install them into the model directory described in `README-models.txt` (installer) or `README.txt` (portable). Public releases are unsigned unless a trusted code-signing certificate is configured, so Windows SmartScreen may show an unknown-publisher warning.
 
 ## Environment variables and legacy aliases
 

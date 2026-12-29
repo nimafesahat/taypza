@@ -6,7 +6,7 @@
 
 **Speak. Type. Done.** · **Fast, private, offline speech-to-text.**
 
-Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized speech is typed progressively as Unicode keyboard input in small character batches, avoiding a separate system call for every character. If an application blocks synthetic keyboard input, Taypza falls back to word-wise clipboard paste (restoring the previous clipboard) and then focused-control `WM_CHAR` messages. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
+Taypza is an offline-first desktop speech-to-text app for Windows 10/11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows, finalized speech is typed progressively as Unicode keyboard input in small character batches, avoiding a separate system call for every character. If an application blocks synthetic keyboard input, Taypza falls back to word-wise clipboard paste (restoring the previous clipboard) and then focused-control `WM_CHAR` messages. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
 
 - **Private by default:** audio stays on the device in a bounded in-memory queue and is not written to disk.
 - **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza never downloads them at startup.
@@ -23,7 +23,7 @@ Windows progressive text insertion sends only finalized words, preserves each Ti
 
 ## Development
 
-The production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, a C toolchain, and Linux desktop dependencies (GTK4 and WebKitGTK 6.0). Windows 11 is the primary release target; Windows builds use the MinGW/LLVM `lld` workflow documented in [native build and model setup](docs/native-build.md).
+The production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, a C toolchain, and Linux desktop dependencies (GTK4 and WebKitGTK 6.0). Windows 10/11 x64 are the primary release targets; Windows builds use the MinGW/LLVM `lld` workflow documented in [native build and model setup](docs/native-build.md).
 
 ```sh
 go test ./...
@@ -32,6 +32,28 @@ task build
 ```
 
 `task build` (also available through `make build`) tests and builds the pinned static TinyASR adapter, strips LLVM bitcode metadata sections from the Rust archive, runs the native-tag Go suite, regenerates Wails bindings and Windows resources, and writes `bin/taypza.exe` on Windows or `bin/taypza` on Linux. The Windows executable uses the GUI subsystem so it does not open a console window. For manual build steps, model setup, environment variables, and Windows linker requirements, see [docs/native-build.md](docs/native-build.md).
+
+## Windows distribution (Installer + Portable)
+
+The Windows x64 release pipeline creates both distribution formats from the same production executable:
+
+```sh
+# From WSL2/Ubuntu with the Windows cross-build toolchain installed
+make package-windows
+
+# If bin/taypza.exe has already been built, package only:
+./scripts/package-windows.sh --no-build
+```
+
+Artifacts are written to `bin/release/`:
+
+- `Taypza-Setup-0.1.0-win-x64.exe` — per-user NSIS installer, Start Menu/Desktop shortcuts, WebView2 Evergreen bootstrapper, and an uninstaller.
+- `Taypza-Portable-0.1.0-win-x64.zip` — self-contained app folder with a hidden-window VBS launcher and a local `data/` directory. The portable copy keeps its settings and models beside the executable.
+- `SHA256SUMS.txt` — SHA-256 checksums for both release artifacts.
+
+The installer preserves `%APPDATA%\Taypza` when uninstalled. The portable launcher sets `TAYPZA_DATA_DIR` to its local `data` folder, so its settings/models are isolated from an installed copy. **Speech model files are intentionally not bundled**: they have separate distribution terms and are user-managed. Follow `README-models.txt` in the installer or `README.txt` in the portable archive to install the official model files.
+
+The packaging script expects the pinned Go/Rust/MinGW/LLVM/Wails toolchain documented in [native build and model setup](docs/native-build.md), plus NSIS and `curl`. It downloads Microsoft's official WebView2 Evergreen Bootstrapper for the installer. Code signing is not configured; unsigned public releases may show a Windows SmartScreen warning.
 
 ## Models, data, and migration
 

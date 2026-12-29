@@ -32,6 +32,7 @@ tasks:
         TARGET_GOOS="${GOOS:-$(go env GOOS)}"
 
         if [ "$TARGET_GOOS" = "windows" ]; then
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc" \
           cargo build --release --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
           x86_64-w64-mingw32-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd native/voxtype-asr/target/x86_64-pc-windows-gnu/release/libvoxtype_asr.a
         else

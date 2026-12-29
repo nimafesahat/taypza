@@ -1,4 +1,4 @@
-.PHONY: test fmt branding build dev
+.PHONY: test fmt branding build dev package-windows
 
 test:
 	go test ./...
@@ -20,3 +20,7 @@ build:
 dev:
 	@command -v task >/dev/null 2>&1 || { echo "Task runner is required; install github.com/go-task/task/v3/cmd/task"; exit 127; }
 	task dev
+
+# Build the Windows x64 release and create both NSIS installer and portable ZIP.
+package-windows:
+	./scripts/package-windows.sh
