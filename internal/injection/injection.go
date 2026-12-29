@@ -18,6 +18,12 @@ type Injector interface {
 	Insert(Target, string) error
 }
 
+// WordwiseInjector is an optional extension for platforms that can render
+// finalized speech one word at a time without exposing unstable ASR partials.
+type WordwiseInjector interface {
+	InsertWords(Target, []string) error
+}
+
 // unicodeUnits converts application text into the UTF-16 code units expected
 // by Windows KEYEVENTF_UNICODE. The Windows backend sends key-down/key-up for
 // each unit; keeping conversion platform-independent makes Persian and newline

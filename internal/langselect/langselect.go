@@ -5,6 +5,7 @@ package langselect
 
 import (
 	"errors"
+	"math"
 	"strings"
 )
 
@@ -60,17 +61,23 @@ type Options struct {
 	FirstCheckSamples    int
 	CheckIntervalSamples int
 	MaxSamples           int
+	FastConfidence       float32
 	MinConfidence        float32
 	LowConfidence        float32
 }
 
 const (
-	sampleRate           = 16000
-	defaultFirstCheck    = sampleRate * 8 / 10  // 0.8 s
-	defaultCheckInterval = sampleRate * 4 / 10  // 0.4 s
-	defaultMaxSamples    = sampleRate * 25 / 10 // 2.5 s
-	defaultMinConfidence = float32(0.65)
-	defaultLowConfidence = float32(0.55)
+	sampleRate = 16000
+
+	// TinyLID's own documentation recommends deciding after a few seconds of
+	// speech. The selector samples a longer window than the earlier 1.2 s
+	// implementation, which could classify only a short phonetic fragment.
+	defaultFirstCheck     = sampleRate * 24 / 10 // 2.4 s
+	defaultCheckInterval  = sampleRate * 6 / 10  // 0.6 s of additional context
+	defaultMaxSamples     = sampleRate * 45 / 10 // 4.5 s
+	defaultFastConfidence = float32(0.95)
+	defaultMinConfidence  = float32(0.74)
+	defaultLowConfidence  = float32(0.62)
 )
 
 // Decision is the resolved language plus the audio buffered while deciding.
@@ -82,15 +89,21 @@ type Decision struct {
 	Audio      []float32
 }
 
-// Selector buffers the start of a session until the detector is confident
-// enough, or until the maximum window is reached and a fallback is needed.
-// It decides once per session, so noisy partial results cannot switch language.
+// Selector buffers the beginning of a session until TinyLID has enough context
+// to make a reliable decision. A very high-confidence result can be accepted
+// from the first window; medium-confidence results are evaluated once on a
+// later, longer window. Predictions on overlapping audio are not treated as
+// independent confirmations. A short utterance is resolved once at Stop.
 type Selector struct {
 	opts      Options
 	buffer    []float32
 	nextCheck int
 	decided   bool
 	decision  Decision
+
+	lastCheckSamples int
+	lastPrediction   Prediction
+	hasPrediction    bool
 }
 
 func NewSelector(opts Options) *Selector {
@@ -109,6 +122,9 @@ func NewSelector(opts Options) *Selector {
 	if opts.MaxSamples < opts.FirstCheckSamples {
 		opts.FirstCheckSamples = opts.MaxSamples
 	}
+	if opts.FastConfidence <= 0 {
+		opts.FastConfidence = defaultFastConfidence
+	}
 	if opts.MinConfidence <= 0 {
 		opts.MinConfidence = defaultMinConfidence
 	}
@@ -117,6 +133,9 @@ func NewSelector(opts Options) *Selector {
 	}
 	if opts.LowConfidence > opts.MinConfidence {
 		opts.LowConfidence = opts.MinConfidence
+	}
+	if opts.FastConfidence < opts.MinConfidence {
+		opts.FastConfidence = opts.MinConfidence
 	}
 	return &Selector{opts: opts, nextCheck: opts.FirstCheckSamples}
 }
@@ -127,15 +146,14 @@ func (s *Selector) Decided() bool { return s.decided }
 func (s *Selector) Decision() (Decision, bool) { return s.decision, s.decided }
 
 // Push adds audio to the pending buffer. It returns a decision once the
-// language is resolved. The returned Decision.Audio includes samples.
+// language is resolved. The returned Decision.Audio includes every sample.
 func (s *Selector) Push(samples []float32) (Decision, bool) {
 	if s.decided {
 		return s.decision, true
 	}
 	if len(samples) > 0 {
-		// Keep every supplied sample: when this chunk triggers the decision,
-		// Stream replays the whole buffer into TinyASR. MaxSamples is a
-		// decision threshold, never a reason to drop audio.
+		// MaxSamples controls when to stop waiting; it never truncates the audio
+		// that must be replayed into TinyASR after the language is selected.
 		s.buffer = append(s.buffer, samples...)
 	}
 	if len(s.buffer) >= s.opts.MaxSamples {
@@ -150,8 +168,9 @@ func (s *Selector) Push(samples []float32) (Decision, bool) {
 	return Decision{}, false
 }
 
-// Finish resolves the language with whatever audio was buffered. Short
-// utterances resolved when the user stops use the same confidence rules.
+// Finish resolves the language with whatever audio was buffered. If a recent
+// prediction already exists, it is reused rather than running the detector on
+// the same sample buffer a second time.
 func (s *Selector) Finish() (Decision, bool) {
 	if s.decided {
 		return s.decision, true
@@ -160,33 +179,85 @@ func (s *Selector) Finish() (Decision, bool) {
 }
 
 func (s *Selector) resolve(final bool) (Decision, bool) {
-	language := s.opts.Fallback
-	confidence := float32(0)
-	detected := false
-	if s.opts.Detector != nil && len(s.buffer) > 0 {
-		prediction, err := s.opts.Detector.Detect(s.buffer)
-		switch {
-		case err == nil:
-			lang := Normalize(prediction.Language)
-			if lang == English || lang == Persian {
-				if prediction.Confidence >= s.opts.MinConfidence || final && prediction.Confidence >= s.opts.LowConfidence {
-					language, confidence, detected = lang, prediction.Confidence, true
-				}
-			}
-		case errors.Is(err, ErrNoSpeech):
-			// Keep waiting until the final window, then use the fallback.
-		default:
-			// Detector failure must not block dictation; use the fallback now.
-			final = true
+	if s.opts.Detector == nil || len(s.buffer) == 0 {
+		if !final {
+			return Decision{}, false
 		}
-	} else {
-		final = true
+		return s.finishWithFallback()
 	}
-	if !detected && !final {
+
+	// Only evaluate when fresh audio has arrived. Finish must not run the
+	// detector again against the exact same cumulative window that Push used.
+	if len(s.buffer) > s.lastCheckSamples {
+		s.lastCheckSamples = len(s.buffer)
+		prediction, err := s.opts.Detector.Detect(s.buffer)
+		if err != nil {
+			if errors.Is(err, ErrNoSpeech) {
+				// Keep the last valid result: a later window can contain mostly
+				// silence after the original speech and fail VAD.
+			} else {
+				// Detection is an enhancement, not a reason to block dictation.
+				return s.finishWithFallback()
+			}
+		} else {
+			if !validConfidence(prediction.Confidence) {
+				return s.finishWithFallback()
+			}
+			language := Normalize(prediction.Language)
+			if language == English || language == Persian {
+				s.lastPrediction = Prediction{Language: language, Confidence: prediction.Confidence}
+				s.hasPrediction = true
+			} else {
+				s.hasPrediction = false
+			}
+		}
+	}
+
+	if s.hasPrediction {
+		// A very strong first-window result is useful for keeping latency low.
+		if s.lastPrediction.Confidence >= s.opts.FastConfidence {
+			return s.finishWithPrediction()
+		}
+		// The second look is deliberately a longer audio window (not a second
+		// vote over almost-identical audio). Accept its result once there is at
+		// least another interval of context.
+		mediumWindow := s.opts.FirstCheckSamples + s.opts.CheckIntervalSamples
+		if len(s.buffer) >= mediumWindow && s.lastPrediction.Confidence >= s.opts.MinConfidence {
+			return s.finishWithPrediction()
+		}
+	}
+
+	if !final {
 		return Decision{}, false
 	}
+
+	// Very short phrases may finish before a second window is available. Accept
+	// a modest final confidence; otherwise use the configured fallback rather
+	// than presenting an uncertain guess as a successful detection.
+	if s.hasPrediction && s.lastPrediction.Confidence >= s.opts.LowConfidence {
+		return s.finishWithPrediction()
+	}
+	return s.finishWithFallback()
+}
+
+func validConfidence(confidence float32) bool {
+	return !math.IsNaN(float64(confidence)) && !math.IsInf(float64(confidence), 0) && confidence >= 0 && confidence <= 1
+}
+
+func (s *Selector) finishWithPrediction() (Decision, bool) {
 	s.decided = true
-	s.decision = Decision{Language: language, Confidence: confidence, Detected: detected, Audio: s.buffer}
+	s.decision = Decision{
+		Language:   s.lastPrediction.Language,
+		Confidence: s.lastPrediction.Confidence,
+		Detected:   true,
+		Audio:      s.buffer,
+	}
+	return s.decision, true
+}
+
+func (s *Selector) finishWithFallback() (Decision, bool) {
+	s.decided = true
+	s.decision = Decision{Language: s.opts.Fallback, Audio: s.buffer}
 	return s.decision, true
 }
 

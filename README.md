@@ -6,12 +6,20 @@
 
 **Speak. Type. Done.** · **Fast, private, offline speech-to-text.**
 
-Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized text is inserted once into the foreground application through a fast clipboard-paste path that restores your previous clipboard, with direct `WM_CHAR` and Unicode `SendInput` fallbacks. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
+Taypza is an offline-first desktop speech-to-text app for Windows 11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows 11, finalized speech is typed progressively as Unicode keyboard input in small character batches, avoiding a separate system call for every character. If an application blocks synthetic keyboard input, Taypza falls back to word-wise clipboard paste (restoring the previous clipboard) and then focused-control `WM_CHAR` messages. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
 
 - **Private by default:** audio stays on the device in a bounded in-memory queue and is not written to disk.
 - **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza never downloads them at startup.
 - **Automatic language detection:** the default `Auto` mode uses TinyASR's bundled offline `tinylid` model to identify Persian or English from audio before recognition. Manual Persian and English modes remain available in the language selector.
 - **Focused workflow:** Windows global shortcuts (`Ctrl+Shift+Space` to start, `Ctrl+Shift+F11` to stop by default) and manual-edit-preserving text insertion.
+
+## Current UI and interaction update
+
+The embedded interface is now a compact 320 × 130 px dictation widget based on the supplied reference: microphone/status, animated waveform, and Auto / فارسی / English selector only. The desktop window's initial size is reduced accordingly. `Ctrl+Shift+Space` now toggles dictation (start on the first press, stop/finalize on the next); the legacy dedicated stop shortcut remains available.
+
+Auto language selection first evaluates a 2.4 s audio window, then checks every additional 0.6 s up to 4.5 s. A very strong result (0.95) can be accepted immediately; medium-confidence results (0.74+) are accepted from the later, longer window (at least 3.0 s); overlapping predictions are not counted as independent votes. For short utterances, a final result of at least 0.62 may be accepted; otherwise Taypza uses the last confident language or English as a clearly reported fallback. It calls TinyASR’s official `tinylid_detect` API, using the detector’s candidate-confidence result instead of manually renormalizing only Persian and English scores. These are conservative heuristics; real accuracy still depends on microphone quality, speech duration, and the supplied model. It does **not** make the current single-language TinyASR session bilingual: switching languages inside one utterance still requires a future multilingual / segmented-recognition design.
+
+Windows progressive text insertion sends only finalized words, preserves each TinyASR word boundary, and keeps punctuation/no-space join tokens attached to the preceding word. A single ordered background worker prevents text-insertion timing from blocking ASR audio processing. The primary path sends Unicode keyboard input in four-rune batches with a short inter-batch cadence, without touching the clipboard. If a target application blocks synthetic keyboard input, Taypza falls back to a word-wise clipboard transaction that restores the previous clipboard, then to focused-control `WM_CHAR` messages. This approximates a smooth native typing effect; exact timing and behavior still vary by target application and cannot be guaranteed identical to Telegram's own internal implementation. Windows does not provide a universal text-insertion API that works in every application/control; elevated apps, protected fields, custom-rendered editors, and apps that reject synthetic input can still block insertion. The current target capture also depends on the foreground window at dictation start. The floating window now uses Wails’ own `Show()` path after runtime readiness so its WebView2 controller is shown too. It applies `WS_EX_NOACTIVATE` only during the show transition, removes it immediately afterward, and intercepts `WM_MOUSEACTIVATE` to keep clicks from activating the widget. This Windows-specific behavior still requires testing on a real Windows desktop; a source-level change cannot guarantee identical behavior across all WebView2/runtime versions.
 
 ## Development
 
@@ -23,7 +31,7 @@ cargo test --manifest-path native/voxtype-asr/Cargo.toml
 task build
 ```
 
-`task build` tests and builds the pinned static TinyASR adapter, strips LLVM bitcode metadata sections from the Rust archive, runs the native-tag Go suite, regenerates Wails bindings and Windows resources, and writes `bin/taypza.exe` on Windows or `bin/taypza` on Linux. For manual build steps, model setup, environment variables, and Windows linker requirements, see [docs/native-build.md](docs/native-build.md).
+`task build` (also available through `make build`) tests and builds the pinned static TinyASR adapter, strips LLVM bitcode metadata sections from the Rust archive, runs the native-tag Go suite, regenerates Wails bindings and Windows resources, and writes `bin/taypza.exe` on Windows or `bin/taypza` on Linux. The Windows executable uses the GUI subsystem so it does not open a console window. For manual build steps, model setup, environment variables, and Windows linker requirements, see [docs/native-build.md](docs/native-build.md).
 
 ## Models, data, and migration
 
@@ -33,7 +41,7 @@ On startup, Taypza performs a copy-only migration from legacy `VoiceType` and `v
 
 ## Branding assets
 
-The committed brand system lives in `assets/branding/` (SVG logo, standalone symbol, transparent PNGs, app icon, and multi-size Windows ICO), `packaging/windows/` (version metadata and manifest), `packaging/linux/` (desktop entry, AppStream metainfo, and hicolor icons), and `cmd/voxtype/` (embedded UI assets and Windows resource object). Regenerate the deterministic assets and resource object with:
+The committed brand system lives in `assets/branding/` (SVG logo, standalone symbol, transparent PNGs, app icon, and multi-size Windows ICO), `packaging/windows/` (version metadata and manifest), `packaging/linux/` (desktop entry, AppStream metainfo, and hicolor icons), and `cmd/voxtype/` (embedded UI assets). Windows `.syso` resource objects are generated build artifacts and are intentionally not committed. Regenerate the deterministic assets and Windows resource object with:
 
 ```sh
 task branding

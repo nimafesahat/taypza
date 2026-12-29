@@ -67,6 +67,8 @@ tasks:
       - wails3 generate bindings -b -clean -noevents -d cmd/voxtype/assets/bindings ./cmd/voxtype
       - task: syso
 
+      - go test ./cmd/voxtype -run '^TestWindowsResourceFileContainsIconAndTaypzaMetadata$' -count=1
+
       - |
         mkdir -p bin
         TARGET_GOOS="${GOOS:-$(go env GOOS)}"
@@ -76,7 +78,7 @@ tasks:
           CC="sh $PWD/scripts/windows-mingw-cc" \
           CXX=x86_64-w64-mingw32-g++ \
           go build -tags "production tinyasr" -trimpath -buildvcs=false \
-          -ldflags="-w -s" -o bin/taypza.exe ./cmd/voxtype
+          -ldflags="-w -s -H=windowsgui" -o bin/taypza.exe ./cmd/voxtype
         else
           CGO_ENABLED=1 go build -tags "production tinyasr" \
           -trimpath -buildvcs=false -ldflags="-w -s" \

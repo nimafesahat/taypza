@@ -22,16 +22,11 @@ import (
 	"voxtype/internal/langselect"
 )
 
-// nativeLanguageDetector wraps TinyASR's embedded tinylid C API. The tinylid
-// model is loaded once and reused across sessions; it is immutable after load.
+// nativeLanguageDetector wraps TinyASR's official tinylid_detect entry point.
+// The model is loaded once and reused across dictation sessions.
 type nativeLanguageDetector struct {
-	mu         sync.Mutex
-	handle     *C.TinylidModel
-	enIndex    int
-	faIndex    int
-	probs      []C.float
-	restricted []C.float
-	speech     []float32
+	mu     sync.Mutex
+	handle *C.TinylidModel
 }
 
 func NewLanguageDetector() LanguageDetector { return &nativeLanguageDetector{} }
@@ -48,6 +43,7 @@ func (d *nativeLanguageDetector) Load(modelPath, vadPath string) error {
 	if strings.ContainsRune(modelPath, '\x00') || strings.ContainsRune(vadPath, '\x00') {
 		return errors.New("language model paths cannot contain NUL bytes")
 	}
+
 	modelBytes, err := os.ReadFile(modelPath)
 	if err != nil {
 		return fmt.Errorf("read language model: %w", err)
@@ -59,10 +55,12 @@ func (d *nativeLanguageDetector) Load(modelPath, vadPath string) error {
 	if len(modelBytes) == 0 || len(vadBytes) == 0 {
 		return errors.New("language model or VAD file is empty")
 	}
+
 	modelPtr := C.CBytes(modelBytes)
 	defer C.free(modelPtr)
 	vadPtr := C.CBytes(vadBytes)
 	defer C.free(vadPtr)
+
 	handle := C.tinylid_load((*C.uint8_t)(modelPtr), C.size_t(len(modelBytes)))
 	if handle == nil {
 		return fmt.Errorf("TinyASR language model %q is not a valid tinylid file", modelPath)
@@ -71,26 +69,28 @@ func (d *nativeLanguageDetector) Load(modelPath, vadPath string) error {
 		C.tinylid_free(handle)
 		return fmt.Errorf("TinyASR language model could not load VAD %q", vadPath)
 	}
-	numLanguages := int(C.tinylid_num_languages(handle))
-	enIndex, faIndex := -1, -1
-	for i := 0; i < numLanguages; i++ {
-		code := strings.ToLower(C.GoString(C.tinylid_language(handle, C.uint32_t(i))))
-		switch code {
+
+	// Fail early with a useful error if the supplied model cannot distinguish
+	// both languages supported by Taypza's Auto mode.
+	foundEnglish, foundPersian := false, false
+	for i, count := uint32(0), uint32(C.tinylid_num_languages(handle)); i < count; i++ {
+		name := C.tinylid_language(handle, C.uint32_t(i))
+		if name == nil {
+			continue
+		}
+		switch strings.ToLower(C.GoString(name)) {
 		case langselect.English:
-			enIndex = i
+			foundEnglish = true
 		case langselect.Persian:
-			faIndex = i
+			foundPersian = true
 		}
 	}
-	if enIndex < 0 || faIndex < 0 {
+	if !foundEnglish || !foundPersian {
 		C.tinylid_free(handle)
-		return fmt.Errorf("TinyASR language model %q does not include English and Persian", modelPath)
+		return fmt.Errorf("TinyASR language model %q must contain both English and Persian", modelPath)
 	}
+
 	d.handle = handle
-	d.enIndex, d.faIndex = enIndex, faIndex
-	d.probs = make([]C.float, numLanguages)
-	d.restricted = make([]C.float, numLanguages)
-	d.speech = nil
 	return nil
 }
 
@@ -109,46 +109,47 @@ func (d *nativeLanguageDetector) Detect(samples []float32) (langselect.Predictio
 			return langselect.Prediction{}, fmt.Errorf("invalid audio sample at index %d for language detection", i)
 		}
 	}
-	if cap(d.speech) < len(samples) {
-		d.speech = make([]float32, len(samples))
-	}
-	speech := d.speech[:len(samples)]
-	speechLen := int(C.tinylid_speech(
+
+	// tinylid_detect is the API explicitly intended for choosing one language
+	// from a candidate set. It performs the model's own VAD + prediction +
+	// restriction pipeline and returns confidence with the probability mass
+	// for "other" preserved. Recomputing en/(en+fa) from tinylid_restrict
+	// would discard that mass and could make ambiguous/non-English speech look
+	// falsely certain.
+	candidates := C.CString(langselect.English + "," + langselect.Persian)
+	defer C.free(unsafe.Pointer(candidates))
+
+	var language [32]C.char
+	var confidence C.float
+	result := int(C.tinylid_detect(
 		d.handle,
 		(*C.float)(unsafe.Pointer(&samples[0])),
 		C.size_t(len(samples)),
-		(*C.float)(unsafe.Pointer(&speech[0])),
+		candidates,
+		&language[0],
+		C.size_t(len(language)),
+		&confidence,
 	))
 	runtime.KeepAlive(samples)
-	if speechLen <= 0 {
+
+	switch result {
+	case 0:
 		return langselect.Prediction{}, langselect.ErrNoSpeech
+	case 1:
+		// Continue below.
+	default:
+		return langselect.Prediction{}, errors.New("TinyASR language detector rejected its input")
 	}
-	if C.tinylid_predict(
-		d.handle,
-		(*C.float)(unsafe.Pointer(&speech[0])),
-		C.size_t(speechLen),
-		langselectSampleRate,
-		0, // Fast mode: only the real speech, cheaper for short buffers.
-		&d.probs[0],
-	) != 0 {
-		return langselect.Prediction{}, errors.New("TinyASR language model prediction failed")
+
+	code := strings.ToLower(C.GoString(&language[0]))
+	if code != langselect.English && code != langselect.Persian {
+		return langselect.Prediction{}, fmt.Errorf("TinyASR language detector returned unsupported language %q", code)
 	}
-	candidates := C.CString(langselect.English + "," + langselect.Persian)
-	defer C.free(unsafe.Pointer(candidates))
-	if C.tinylid_restrict(d.handle, &d.probs[0], candidates, &d.restricted[0]) != 0 {
-		return langselect.Prediction{}, errors.New("TinyASR language model restriction failed")
+	probability := float32(confidence)
+	if math.IsNaN(float64(probability)) || math.IsInf(float64(probability), 0) || probability < 0 || probability > 1 {
+		return langselect.Prediction{}, fmt.Errorf("TinyASR language detector returned invalid confidence %.4f", probability)
 	}
-	runtime.KeepAlive(speech)
-	en := float32(d.restricted[d.enIndex])
-	fa := float32(d.restricted[d.faIndex])
-	total := en + fa
-	if total <= 0 {
-		return langselect.Prediction{}, langselect.ErrNoSpeech
-	}
-	if fa > en {
-		return langselect.Prediction{Language: langselect.Persian, Confidence: fa / total}, nil
-	}
-	return langselect.Prediction{Language: langselect.English, Confidence: en / total}, nil
+	return langselect.Prediction{Language: code, Confidence: probability}, nil
 }
 
 func (d *nativeLanguageDetector) Close() error {
@@ -158,10 +159,7 @@ func (d *nativeLanguageDetector) Close() error {
 		C.tinylid_free(d.handle)
 		d.handle = nil
 	}
-	d.probs, d.restricted, d.speech = nil, nil, nil
 	return nil
 }
-
-const langselectSampleRate = C.uint32_t(16000)
 
 var _ LanguageDetector = (*nativeLanguageDetector)(nil)

@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"voxtype/internal/app"
 	"voxtype/internal/appdata"
 	"voxtype/internal/audio"
@@ -27,25 +30,6 @@ var assets embed.FS
 func main() {
 	webviewDataDir := prepareDataDir()
 	service := app.NewService()
-	shortcuts := hotkey.NewSystem()
-	if shortcuts != nil {
-		if err := shortcuts.Start(hotkey.DefaultConfig(), func(action hotkey.Action) {
-			switch action {
-			case hotkey.Start:
-				if err := service.Start(); err != nil {
-					log.Printf("global start shortcut: %v", err)
-				}
-			case hotkey.Stop:
-				if service.Status().State == audio.Recording {
-					if _, err := service.Stop(); err != nil {
-						log.Printf("global stop shortcut: %v", err)
-					}
-				}
-			}
-		}); err != nil {
-			log.Fatalf("start global dictation shortcuts: %v", err)
-		}
-	}
 	a := application.New(application.Options{
 		Name:        appName,
 		Description: appDescription,
@@ -60,22 +44,98 @@ func main() {
 			WebviewUserDataPath: webviewDataDir,
 		},
 	})
+	window := a.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:        "main",
+		Title:       appName,
+		Width:       360,
+		Height:      190,
+		MinWidth:    336,
+		MinHeight:   166,
+		URL:         "/",
+		Hidden:      true,
+		AlwaysOnTop: true,
+		Windows: application.WindowsWindow{
+			// Use the supported WS_EX_TOOLWINDOW behavior instead of changing
+			// extended styles after WebView2 has been created.
+			HiddenOnTaskbar: true,
+		},
+	})
+
+	// A hidden Wails window still loads its frontend. Never reveal it before
+	// WebView2 has completed initialization: showing it too early can expose a
+	// blank native surface. Global shortcuts may arrive first, so remember a
+	// pending show and perform it as soon as the runtime is ready.
+	var windowReady atomic.Bool
+	var pendingShow atomic.Bool
+	var windowMu sync.Mutex
+
+	showWhenReady := func() {
+		windowMu.Lock()
+		defer windowMu.Unlock()
+		if !windowReady.Load() {
+			pendingShow.Store(true)
+			return
+		}
+		pendingShow.Store(false)
+		if service.Status().State == audio.Recording {
+			showFloatingWindow(window)
+		}
+	}
+	hideWidget := func() {
+		windowMu.Lock()
+		defer windowMu.Unlock()
+		pendingShow.Store(false)
+		window.Hide()
+	}
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+		windowMu.Lock()
+		defer windowMu.Unlock()
+		windowReady.Store(true)
+		if pendingShow.Swap(false) && service.Status().State == audio.Recording {
+			showFloatingWindow(window)
+		}
+	})
+
+	shortcuts := hotkey.NewSystem()
 	if shortcuts != nil {
+		if err := shortcuts.Start(hotkey.DefaultConfig(), func(action hotkey.Action) {
+			switch action {
+			case hotkey.Start:
+				// Ctrl+Shift+Space toggles dictation and the floating widget together.
+				switch service.Status().State {
+				case audio.Recording:
+					if _, err := service.Stop(); err != nil {
+						log.Printf("global toggle stop: %v", err)
+					}
+					hideWidget()
+				case audio.Starting, audio.Stopping:
+					// Ignore repeated toggles while a transition is already in progress.
+					return
+				default:
+					if err := service.Start(); err != nil {
+						log.Printf("global toggle start: %v", err)
+					} else {
+						showWhenReady()
+					}
+				}
+			case hotkey.Stop:
+				if service.Status().State == audio.Recording {
+					if _, err := service.Stop(); err != nil {
+						log.Printf("global stop shortcut: %v", err)
+					}
+					hideWidget()
+				}
+			}
+		}); err != nil {
+			log.Fatalf("start global dictation shortcuts: %v", err)
+		}
 		a.OnShutdown(func() {
 			if err := shortcuts.Close(); err != nil {
 				log.Printf("unregister global dictation shortcuts: %v", err)
 			}
 		})
 	}
-	a.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     appName,
-		Width:     900,
-		Height:    650,
-		MinWidth:  720,
-		MinHeight: 520,
-		URL:       "/",
-	})
+
 	if err := a.Run(); err != nil {
 		log.Fatal(err)
 	}

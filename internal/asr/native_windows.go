@@ -23,14 +23,16 @@ import (
 const nativeOutputCap = 64 * 1024
 
 type tinyWord struct {
-	Text string `json:"text"`
-	Join bool   `json:"join"`
+	Text  string  `json:"text"`
+	Join  bool    `json:"join"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
 }
 
 type nativeEngine struct {
 	mu     sync.Mutex
 	handle unsafe.Pointer
-	nextID uint64
+	nextID uint64 // Monotonic across recognizer reloads within one dictation session.
 }
 
 func NewEngine() Engine { return &nativeEngine{} }
@@ -65,7 +67,6 @@ func (e *nativeEngine) Load(modelPath, vadPath, language string) error {
 		return errors.New(message)
 	}
 	e.handle = handle
-	e.nextID = 0
 	return nil
 }
 
@@ -120,7 +121,14 @@ func (e *nativeEngine) call(call func(*C.uint8_t, C.size_t) C.intptr_t) ([]Event
 		switch item.Type {
 		case "commit":
 			e.nextID++
-			events = append(events, Event{Kind: Commit, ID: e.nextID, Text: joinWords(item.Words)})
+			words := make([]Word, 0, len(item.Words))
+			for _, word := range item.Words {
+				if word.Text == "" {
+					continue
+				}
+				words = append(words, Word{Text: word.Text, Join: word.Join, Start: word.Start, End: word.End})
+			}
+			events = append(events, Event{Kind: Commit, ID: e.nextID, Text: joinWords(item.Words), Words: words})
 		case "partial":
 			words := make([]tinyWord, 0, len(item.Open)+len(item.Tail))
 			words = append(words, item.Open...)

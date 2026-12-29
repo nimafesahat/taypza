@@ -3,64 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Fast, private, offline speech-to-text.">
+  <meta name="theme-color" content="#111a31">
+  <meta name="description" content="Taypza voice typing">
   <title>Taypza</title>
   <link rel="icon" type="image/png" href="/taypza-app-icon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body class="light">
-  <main class="shell">
-    <header>
-      <div class="brand">
-        <img class="mark" src="/taypza-app-icon.png" width="40" height="40" alt="Taypza logo">
-        <div>
-          <strong>Taypza</strong>
-          <small>Speak. Type. Done.</small>
-        </div>
+<body class="system">
+  <main class="widget" id="widget" aria-live="polite">
+    <div class="topline">
+      <div class="status-wrap">
+        <span class="mic" aria-hidden="true"><img src="/taypza-symbol.svg" alt=""></span>
+        <span class="status-text" id="state">Listening</span>
+        <span class="live-dot" id="live-dot"></span>
       </div>
-      <span class="pill"><i></i> Offline</span>
-    </header>
+      <span class="shortcut" title="Start or stop dictation">Ctrl ⇧ Space</span>
+    </div>
 
-    <section class="hero">
-      <div class="eyebrow">FAST · PRIVATE · OFFLINE</div>
-      <h1>Speak naturally.<br><em>Keep your words.</em></h1>
-      <p>Fast, private, offline speech-to-text. Dictate into any app — finalized text is inserted once, and your edits stay yours.</p>
-      <button id="record" class="record"><span id="action">Start microphone</span></button>
-      <div class="status"><span class="dot"></span><span id="state">Microphone idle</span></div>
-    </section>
+    <div class="wave" id="wave" role="img" aria-label="Audio level">
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
 
-    <div class="status inference-status"><span class="dot"></span><span id="inference">TinyASR idle</span></div>
-
-    <section class="cards">
-      <article>
-        <label for="language">LANGUAGE</label>
-        <select id="language">
-          <option value="auto">Auto · Detect language</option>
-          <option value="en">English · US</option>
-          <option value="fa">فارسی · Persian</option>
-        </select>
-      </article>
-      <article>
-        <label>LOCAL MODEL</label>
-        <div class="value" id="model">TinyASR model files</div>
-        <small>Install the model and VAD files manually</small>
-      </article>
-    </section>
-
-    <section class="preview">
-      <div class="preview-head"><span>LIVE PREVIEW</span><span>Replaceable hypothesis</span></div>
-      <p id="preview">Speak to see a temporary hypothesis…</p>
-    </section>
-
-    <section class="preview committed">
-      <div class="preview-head"><span>RECOGNIZED TEXT</span><span>Finalized words</span></div>
-      <p id="committed">Final recognized text will appear here…</p>
-    </section>
-
-    <footer>
-      <span>Audio stays on this device</span>
-      <button id="settings" type="button">Settings</button>
-    </footer>
+    <div class="languages" role="group" aria-label="Recognition language">
+      <button type="button" data-language="auto" class="selected" aria-pressed="true">Auto</button>
+      <button type="button" data-language="fa" lang="fa" aria-pressed="false">فارسی</button>
+      <button type="button" data-language="en" aria-pressed="false">English</button>
+    </div>
   </main>
   <script type="module" src="/wails/runtime.js"></script>
   <script type="module" src="/app.js"></script>

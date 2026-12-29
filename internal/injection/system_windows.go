@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,15 +23,20 @@ const (
 	gmemMoveable  = 0x0002
 	wmChar        = 0x0102
 
-	// Notepad's RichEditD2DPT needs about 10 ms between Unicode SendInput
-	// characters; bursts drop or repeat characters. The clipboard paste path
-	// avoids that limitation. This gap is used only by the rare SendInput
-	// fallback when clipboard and message paths are both unavailable.
+	// Retained for the single-commit SendInput fallback. Word-wise insertion
+	// uses the same safe 10 ms cadence, but sends one Unicode rune at a time.
 	sendInputFallbackChunk = 1
 	sendInputFallbackGap   = 10 * time.Millisecond
 	// Time for the target application to consume the clipboard after Ctrl+V
 	// before the original clipboard is restored.
 	clipboardPasteDrain = 200 * time.Millisecond
+	// Progressive input is sent in small batches rather than one syscall and
+	// one timer wait per character. This keeps the UI responsive while avoiding
+	// both a visible word-by-word crawl and an instant whole-sentence paste.
+	progressiveBatchRunes = 4
+	progressiveBatchGap   = 8 * time.Millisecond
+	smoothCharacterGap    = 3 * time.Millisecond // compatibility fallback only
+	smoothWordGap         = 0
 )
 
 var (
@@ -58,6 +64,7 @@ var (
 
 type systemInjector struct {
 	mu         sync.Mutex
+	insertMu   sync.Mutex
 	next       uint64
 	currentID  uintptr
 	currentGen uint64
@@ -118,6 +125,8 @@ func (i *systemInjector) CaptureTarget() (Target, error) {
 }
 
 func (i *systemInjector) Insert(target Target, text string) error {
+	i.insertMu.Lock()
+	defer i.insertMu.Unlock()
 	if text == "" {
 		return nil
 	}
@@ -160,6 +169,218 @@ func (i *systemInjector) Insert(target Target, text string) error {
 
 	// Final fallback: Unicode SendInput with the proven safe Notepad pacing.
 	return insertViaSendInput(hwnd, units)
+}
+
+// InsertWords types only finalized words as paced Unicode keyboard input. It
+// uses a character cadence plus a brief inter-word pause to create a natural
+// progressive effect. If the target rejects synthetic input before any rune
+// is accepted, it falls back to word-wise clipboard paste, then WM_CHAR.
+func (i *systemInjector) InsertWords(target Target, words []string) error {
+	i.insertMu.Lock()
+	defer i.insertMu.Unlock()
+
+	parts := make([]string, 0, len(words))
+	for _, word := range words {
+		if word != "" {
+			parts = append(parts, word)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+
+	hwnd, err := strconv.ParseUint(target.NativeID, 16, 64)
+	if err != nil || hwnd == 0 {
+		return errors.New("invalid Windows insertion target")
+	}
+	i.mu.Lock()
+	validGeneration := target.Generation != 0 && target.Generation == i.currentGen && uintptr(hwnd) == i.currentID
+	i.mu.Unlock()
+	if !validGeneration {
+		return ErrFocusChanged
+	}
+	if err := checkForeground(hwnd); err != nil {
+		return err
+	}
+
+	// Prefer character-wise Unicode input: unlike clipboard paste, this gives
+	// the destination editor the same kind of per-character input stream as
+	// ordinary typing. It does not touch the user's clipboard.
+	inserted, typeErr := i.insertWordsViaSendInput(hwnd, parts)
+	if inserted || errors.Is(typeErr, ErrFocusChanged) {
+		return typeErr
+	}
+	if typeErr == nil {
+		return nil
+	}
+
+	// Some applications block synthetic Unicode keyboard input. If nothing was
+	// inserted, retry using one clipboard transaction with word-wise pastes.
+	// This path snapshots and restores the user's original clipboard. Never
+	// retry after a partial SendInput because that would duplicate the prefix.
+	inserted, pasteErr := i.insertWordsViaClipboard(hwnd, parts)
+	if inserted || errors.Is(pasteErr, ErrFocusChanged) {
+		return pasteErr
+	}
+	if pasteErr == nil {
+		return nil
+	}
+
+	// Final compatibility path for controls that accept focused WM_CHAR but
+	// reject both SendInput and clipboard paste. It is safe only before any
+	// text has been inserted.
+	for index, part := range parts {
+		if err := insertViaMessages(hwnd, unicodeUnits(part)); err != nil {
+			return err
+		}
+		if index < len(parts)-1 {
+			time.Sleep(smoothWordGap)
+		}
+	}
+	return nil
+}
+
+// insertWordsViaSendInput renders each finalized rune as Unicode keyboard
+// input with a short, fixed cadence. It checks the foreground owner repeatedly
+// so input is never redirected if the user switches applications mid-dictation.
+// The bool reports whether any input event was accepted; callers must not retry
+// another insertion method after a partial write.
+func (i *systemInjector) insertWordsViaSendInput(hwnd uint64, words []string) (inserted bool, resultErr error) {
+	// Join the finalized word chunks first. The chunks already contain the
+	// correct spaces and punctuation; typing across chunk boundaries prevents
+	// an artificial pause after every ASR word.
+	var text strings.Builder
+	for _, word := range words {
+		text.WriteString(word)
+	}
+	runes := []rune(text.String())
+	if len(runes) == 0 {
+		return false, nil
+	}
+
+	// Send several Unicode characters in each SendInput call. The previous
+	// implementation made a syscall, checked foreground focus, and slept for
+	// every rune, then added another sleep between every word. That compounded
+	// into the sluggish, uneven effect reported by the user. Small batches keep
+	// visible progressive typing without the per-character overhead.
+	for offset := 0; offset < len(runes); offset += progressiveBatchRunes {
+		if err := checkForeground(hwnd); err != nil {
+			return inserted, err
+		}
+		limit := offset + progressiveBatchRunes
+		if limit > len(runes) {
+			limit = len(runes)
+		}
+
+		var inputs [16]nativeInput // 4 runes; surrogate pairs need 4 events each
+		count := 0
+		for _, character := range runes[offset:limit] {
+			units := unicodeUnits(string(character))
+			if character == '\n' {
+				units = []uint16{'\r'}
+			}
+			for _, unit := range units {
+				down := nativeInput{}
+				down.typeID = inputKeyboard
+				key := (*keyboardInput)(unsafe.Pointer(&down.data))
+				key.scan = unit
+				key.flags = keyEventUnicode
+				up := down
+				(*keyboardInput)(unsafe.Pointer(&up.data)).flags = keyEventUnicode | keyEventKeyUp
+				inputs[count], inputs[count+1] = down, up
+				count += 2
+			}
+		}
+		if count == 0 {
+			continue
+		}
+
+		sent, _, callErr := sendInputProc.Call(
+			uintptr(count),
+			uintptr(unsafe.Pointer(&inputs[0])),
+			unsafe.Sizeof(inputs[0]),
+		)
+		runtime.KeepAlive(inputs)
+		if sent > 0 {
+			inserted = true
+		}
+		if sent != uintptr(count) {
+			if callErr == syscall.Errno(0) {
+				callErr = errors.New("Windows blocked or partially accepted Unicode keyboard input")
+			}
+			return inserted, fmt.Errorf("type progressive Unicode batch: sent %d of %d keyboard events: %w", sent, count, callErr)
+		}
+		if limit < len(runes) {
+			time.Sleep(progressiveBatchGap)
+		}
+	}
+	return inserted, nil
+}
+
+func (i *systemInjector) insertWordsViaClipboard(hwnd uint64, words []string) (inserted bool, resultErr error) {
+	snapshot := readClipboardSnapshot()
+	if snapshot.unsupported {
+		return false, errors.New("clipboard contents cannot be preserved safely")
+	}
+	defer func() {
+		if inserted {
+			time.Sleep(clipboardPasteDrain)
+		}
+		restoreClipboard(snapshot)
+	}()
+
+	for index, word := range words {
+		if err := checkForeground(hwnd); err != nil {
+			return inserted, err
+		}
+		if err := writeClipboardText(unicodeUnits(word)); err != nil {
+			return inserted, err
+		}
+		time.Sleep(15 * time.Millisecond)
+		if err := checkForeground(hwnd); err != nil {
+			return inserted, err
+		}
+		if err := sendClipboardPasteShortcut(); err != nil {
+			// SendInput may have accepted a prefix of the shortcut, so treat this
+			// as an attempted insertion and never retry the same words elsewhere.
+			return true, err
+		}
+		inserted = true
+		if index < len(words)-1 {
+			time.Sleep(smoothWordGap)
+		}
+	}
+	return inserted, nil
+}
+
+func sendClipboardPasteShortcut() error {
+	var inputs [4]nativeInput
+	keys := []struct {
+		vk uint16
+		up bool
+	}{{0x11, false}, {0x56, false}, {0x56, true}, {0x11, true}}
+	for index, key := range keys {
+		inputs[index] = nativeInput{}
+		inputs[index].typeID = inputKeyboard
+		ki := (*keyboardInput)(unsafe.Pointer(&inputs[index].data))
+		ki.virtualKey = key.vk
+		if key.up {
+			ki.flags = keyEventKeyUp
+		}
+	}
+	sent, _, callErr := sendInputProc.Call(
+		uintptr(len(inputs)),
+		uintptr(unsafe.Pointer(&inputs[0])),
+		unsafe.Sizeof(inputs[0]),
+	)
+	runtime.KeepAlive(inputs)
+	if sent != uintptr(len(inputs)) {
+		if callErr == syscall.Errno(0) {
+			callErr = errors.New("Windows may have blocked Ctrl+V")
+		}
+		return fmt.Errorf("send clipboard paste shortcut: %w", callErr)
+	}
+	return nil
 }
 
 func checkForeground(hwnd uint64) error {
@@ -338,31 +559,10 @@ func (i *systemInjector) insertViaClipboard(hwnd uint64, units []uint16) (bool, 
 	if err := checkForeground(hwnd); err != nil {
 		return false, err
 	}
-	var inputs [4]nativeInput
-	keys := []struct {
-		vk uint16
-		up bool
-	}{{0x11, false}, {0x56, false}, {0x56, true}, {0x11, true}}
-	for index, key := range keys {
-		inputs[index] = nativeInput{}
-		inputs[index].typeID = inputKeyboard
-		ki := (*keyboardInput)(unsafe.Pointer(&inputs[index].data))
-		ki.virtualKey = key.vk
-		if key.up {
-			ki.flags = keyEventKeyUp
-		}
-	}
-	sent, _, callErr := sendInputProc.Call(
-		uintptr(len(inputs)),
-		uintptr(unsafe.Pointer(&inputs[0])),
-		unsafe.Sizeof(inputs[0]),
-	)
-	runtime.KeepAlive(inputs)
-	if sent != uintptr(len(inputs)) {
-		if callErr == syscall.Errno(0) {
-			callErr = errors.New("Windows may have blocked Ctrl+V")
-		}
-		return false, fmt.Errorf("send clipboard paste shortcut: %w", callErr)
+	if err := sendClipboardPasteShortcut(); err != nil {
+		// The shortcut may have been partially accepted; signal an attempted
+		// insertion so callers never type the same text a second time.
+		return true, err
 	}
 	// Ctrl+V is processed asynchronously by the target. Wait for it to read
 	// the clipboard before putting the previous contents back.
@@ -402,10 +602,13 @@ func insertViaMessages(hwnd uint64, units []uint16) error {
 		return err
 	}
 	for index, unit := range units {
-		if index > 0 && index%64 == 0 {
-			if err := checkForeground(hwnd); err != nil {
-				return err
+		if index > 0 {
+			if index%32 == 0 {
+				if err := checkForeground(hwnd); err != nil {
+					return err
+				}
 			}
+			time.Sleep(smoothCharacterGap)
 		}
 		wParam := uintptr(unit)
 		if unit == '\n' {

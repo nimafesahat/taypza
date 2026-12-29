@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,17 +22,19 @@ func TestEmbeddedAssetsServeMainUI(t *testing.T) {
 		wantStatus int
 	}{
 		{path: "/", wantBody: "<title>Taypza</title>", wantStatus: http.StatusOK},
-		{path: "/", wantBody: "Speak. Type. Done.", wantStatus: http.StatusOK},
-		{path: "/", wantBody: "Fast, private, offline speech-to-text.", wantStatus: http.StatusOK},
-		{path: "/", wantBody: `<option value="auto">Auto · Detect language</option>`, wantStatus: http.StatusOK},
-		{path: "/", wantBody: `class="mark" src="/taypza-app-icon.png"`, wantStatus: http.StatusOK},
-		{path: "/app.js", wantBody: "Start microphone", wantStatus: http.StatusOK},
+		{path: "/", wantBody: `class="widget" id="widget"`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: `id="state">Listening</span>`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: `id="wave"`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: `data-language="auto"`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: `data-language="fa"`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: `data-language="en"`, wantStatus: http.StatusOK},
+		{path: "/", wantBody: "Ctrl ⇧ Space", wantStatus: http.StatusOK},
 		{path: "/app.js", wantBody: "Unable to refresh Taypza status", wantStatus: http.StatusOK},
-		{path: "/app.js", wantBody: "window.scrollTo(0, 0)", wantStatus: http.StatusOK},
-		{path: "/app.js", wantBody: "Detected: ${languageName(snapshot.detectedLanguage)}", wantStatus: http.StatusOK},
-		{path: "/style.css", wantBody: ".shell", wantStatus: http.StatusOK},
-		{path: "/style.css", wantBody: "--brand-purple", wantStatus: http.StatusOK},
+		{path: "/app.js", wantBody: `Service.SetLanguage(language)`, wantStatus: http.StatusOK},
+		{path: "/style.css", wantBody: ".widget", wantStatus: http.StatusOK},
+		{path: "/style.css", wantBody: "--purple", wantStatus: http.StatusOK},
 		{path: "/style.css", wantBody: "body.light", wantStatus: http.StatusOK},
+		{path: "/style.css", wantBody: "@keyframes wave", wantStatus: http.StatusOK},
 		{path: "/taypza-app-icon.png", wantBody: "\x89PNG\r\n\x1a\n", wantStatus: http.StatusOK},
 		{path: "/taypza-symbol.svg", wantBody: "<svg", wantStatus: http.StatusOK},
 		{path: "/taypza-symbol.svg", wantBody: "Taypza symbol", wantStatus: http.StatusOK},
@@ -77,6 +80,9 @@ func TestApplicationMetadata(t *testing.T) {
 
 func TestWindowsResourceFileContainsIconAndTaypzaMetadata(t *testing.T) {
 	data, err := os.ReadFile("taypza_windows_amd64.syso")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("generated Windows resources are absent; run `task syso` to validate them")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

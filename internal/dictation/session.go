@@ -57,6 +57,16 @@ func (s *Session) Preview(text string) error {
 // Commit consumes a monotonically unique segment ID provided by the recognizer.
 // A repeated event is ignored, and committed text is append-only.
 func (s *Session) Commit(id uint64, text string) (bool, error) {
+	return s.commit(id, text, true)
+}
+
+// CommitExact appends text exactly as formatted by the recognizer adapter.
+// This preserves punctuation joins and line breaks across word-level events.
+func (s *Session) CommitExact(id uint64, text string) (bool, error) {
+	return s.commit(id, text, false)
+}
+
+func (s *Session) commit(id uint64, text string, separate bool) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state != Recording {
@@ -67,7 +77,7 @@ func (s *Session) Commit(id uint64, text string) (bool, error) {
 	}
 	s.seen[id] = struct{}{}
 	if text != "" {
-		if s.committed != "" {
+		if separate && s.committed != "" {
 			s.committed += " "
 		}
 		s.committed += text

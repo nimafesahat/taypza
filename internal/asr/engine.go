@@ -13,9 +13,20 @@ const (
 	Language EventKind = "language"
 )
 
+// Word is a stable, finalized word from TinyASR. Join means this word is
+// concatenated directly to the previous word (typically punctuation or a
+// language-specific no-space boundary).
+type Word struct {
+	Text  string  `json:"text"`
+	Join  bool    `json:"join,omitempty"`
+	Start float64 `json:"start,omitempty"`
+	End   float64 `json:"end,omitempty"`
+}
+
 type Event struct {
 	Kind       EventKind `json:"type"`
 	Text       string    `json:"text,omitempty"`
+	Words      []Word    `json:"words,omitempty"`
 	ID         uint64    `json:"id,omitempty"`
 	Confidence float32   `json:"confidence,omitempty"`
 }
