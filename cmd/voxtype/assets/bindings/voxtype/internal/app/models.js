@@ -75,6 +75,13 @@ export class Status {
              */
             this["detectedLanguage"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["languageNotice"] = undefined;
+        }
         if (!("preview" in $$source)) {
             /**
              * @member

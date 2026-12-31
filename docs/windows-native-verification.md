@@ -115,7 +115,6 @@ with the Windows cgo audio and TinyASR adapters selected:
 ```sh
 GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
 CC="sh $PWD/scripts/windows-mingw-cc" \
-CXX=x86_64-w64-mingw32-g++ \
 go test -exec /bin/true -tags tinyasr ./...
 
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc" \
@@ -144,8 +143,7 @@ requirements and commands are in [native-build.md](native-build.md).
 ## Native Windows 11 verification procedure
 
 1. Install the GNU/MinGW toolchain listed in [native-build.md](native-build.md),
-   set `CC="sh $PWD/scripts/windows-mingw-cc"` and
-   `CXX=x86_64-w64-mingw32-g++`, then run `wails3 task build` (or `task build`).
+   set `CC="sh $PWD/scripts/windows-mingw-cc"`, then run `task build`.
    Install the official model files outside the binary. The default paths are
    under `%APPDATA%\Taypza\models`; legacy `VoiceType`/`voxtype` model folders
    are copied there at startup. You can also set `TAYPZA_TINYASR_MODEL` and
@@ -179,7 +177,6 @@ mkdir -p /c/taypza-test-audio
 curl -L --fail 'https://commons.wikimedia.org/wiki/Special:FilePath/LL-Q9168%20(fas)-Darafsh-%DA%A9%D8%A7%D8%B1%D9%85%D9%86%D8%AF.wav' -o /c/taypza-test-audio/fa.wav
 curl -L --fail 'https://commons.wikimedia.org/wiki/Special:FilePath/LL-Q1860%20(eng)-Rho9998-wikisphere.wav' -o /c/taypza-test-audio/en.wav
 export CC="sh $PWD/scripts/windows-mingw-cc"
-export CXX=x86_64-w64-mingw32-g++
 export TAYPZA_TINYASR_REAL_TEST=1
 export TAYPZA_TINYASR_TEST_AUDIO_DIR=/c/taypza-test-audio
 export TAYPZA_TINYASR_MODEL="$APPDATA/Taypza/models/en-fa.tzf"
@@ -297,7 +294,6 @@ Build and inspect the final production executable:
 cd /home/nima/Workstation/AI
 GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
 CC="sh $PWD/scripts/windows-mingw-cc" \
-CXX=x86_64-w64-mingw32-g++ \
 go build -tags "production tinyasr" -trimpath -buildvcs=false \
   -ldflags="-w -s" -o bin/taypza.exe ./cmd/voxtype
 x86_64-w64-mingw32-objdump -p bin/taypza.exe | \
@@ -323,7 +319,7 @@ Compile and run native Windows tests through WSL interop:
 ```sh
 cd /home/nima/Workstation/AI
 GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
-CC="sh $PWD/scripts/windows-mingw-cc" CXX=x86_64-w64-mingw32-g++ \
+CC="sh $PWD/scripts/windows-mingw-cc" \
 go test -c -tags tinyasr -o /tmp/opencode/asr_final.test.exe ./internal/asr
 cp /tmp/opencode/asr_final.test.exe \
   /mnt/c/Users/Nima/AppData/Local/Temp/asr_final.test.exe

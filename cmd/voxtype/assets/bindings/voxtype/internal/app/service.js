@@ -11,8 +11,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
- * SetLanguage selects the language mode for the next streaming session:
- * "auto" detects Persian or English from audio, "en" and "fa" are manual.
+ * SetLanguage changes the recognition language immediately. If dictation is
+ * active, only the ASR stream is restarted; microphone capture and the current
+ * dictation session remain active.
  * @param {string} language
  * @returns {$CancellablePromise<void>}
  */

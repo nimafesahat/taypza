@@ -51,11 +51,17 @@ x86_64-w64-mingw32-objcopy --version
 
 The Windows executable must be linked with LLVM `lld`, not GNU ld 2.41. GNU ld turns Rust's `IMAGE_REL_AMD64_SECREL` TLS-offset relocations into `IMAGE_REL_BASED_HIGHLOW` base relocations in `.text`; under ASLR the Windows loader then adds the image load delta to those TLS displacements and TinyASR crashes on model loading with `0xc0000005`. `scripts/windows-mingw-cc` keeps MinGW GCC for compilation and libraries, but switches the final linker through `scripts/windows-lld.specs` to `ld.lld`. The wrapper finds `ld.lld` from `PATH` or from the installed Rust toolchain's sysroot; installing MSYS2's `mingw-w64-x86_64-lld` package puts `ld.lld.exe` on `PATH` for both Go and Rust test links.
 
+The confirmed Ubuntu 24.04 cross-packaging prerequisites for a clean machine are:
+
+```sh
+sudo apt update
+sudo apt install gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 lld nsis zip curl
+```
+
 From an MSYS2 MinGW64 shell at the project root, use the wrapper for every Windows Go link step (tests, production binary, and Wails builds), and pass the same linker behavior to Cargo when it links Rust test executables:
 
 ```sh
 export CC="sh $PWD/scripts/windows-mingw-cc"
-export CXX=x86_64-w64-mingw32-g++
 export RUSTFLAGS="-C link-arg=-fno-use-linker-plugin -C link-arg=-specs=$(cygpath -m "$PWD/scripts/windows-lld.specs")"
 cargo test --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
 cargo build --release --target x86_64-pc-windows-gnu --manifest-path native/voxtype-asr/Cargo.toml
@@ -71,27 +77,23 @@ task build
 
 ### Windows resources, icon, and file properties
 
-Taypza's Windows executable metadata is generated from committed sources with the Wails v3 CLI:
+Taypza's Windows executable metadata is generated from the committed icon, manifest, and metadata inputs with the Wails v3 CLI. The root `VERSION` file supplies the Windows four-part version (for example `VERSION` `0.1.0` becomes `0.1.0.0`); `TAYPZA_VERSION` can override it for a release build:
 
 ```sh
-wails3 generate syso -arch amd64 \
-  -icon assets/branding/taypza.ico \
-  -manifest packaging/windows/taypza.exe.manifest \
-  -info packaging/windows/info.json \
-  -out cmd/voxtype/taypza_windows_amd64.syso
+./scripts/windows-syso.sh
 ```
 
-`task syso` runs this command, and `task build` runs it before the final Go link. The generated `cmd/voxtype/taypza_windows_amd64.syso` is automatically included by Go for Windows amd64 builds. It is intentionally excluded from version control and source archives: the checked-in icon, manifest, and version metadata are the authoritative inputs, while the `.syso` is reproducibly generated during the build. Run `task syso` before invoking `go build` directly for Windows; `task build` handles this automatically. It contains the multi-size icon (16, 24, 32, 48, 64, 128, and 256 px) as resource ID `3` (matching Wails' `NewIconFromResource(..., 3)` window icon lookup), the application manifest, and the VersionInfo strings (`ProductName=Taypza`, `FileDescription=Taypza — Speak. Type. Done.`, `OriginalFilename=taypza.exe`, version `0.1.0.0`). `TestWindowsResourceFileContainsIconAndTaypzaMetadata` checks those resources.
+`task syso` runs `scripts/windows-syso.sh`, and `task build` runs it before the final Go link. The script writes version-stamped temporary copies of `packaging/windows/info.json` and `packaging/windows/taypza.exe.manifest` and invokes `wails3 generate syso`. The generated `cmd/voxtype/taypza_windows_amd64.syso` is automatically included by Go for Windows amd64 builds. It is intentionally excluded from version control and source archives: the checked-in icon, manifest, and version metadata are the authoritative inputs, while the `.syso` is reproducibly generated during the build. Run `task syso` before invoking `go build` directly for Windows; `task build` handles this automatically. It contains the multi-size icon (16, 24, 32, 48, 64, 128, and 256 px) as resource ID `3` (matching Wails' `NewIconFromResource(..., 3)` window icon lookup), the application manifest, and the VersionInfo strings (`ProductName=Taypza`, `FileDescription=Taypza — Speak. Type. Done.`, `OriginalFilename=taypza.exe`, version `0.1.0.0` for the current `VERSION`). `TestWindowsResourceFileContainsIconAndTaypzaMetadata` checks those resources.
 
-WSL2 cross-compilation uses `GOOS=windows GOARCH=amd64 CGO_ENABLED=1` and `CC="sh $PWD/scripts/windows-mingw-cc"` (with `CXX=x86_64-w64-mingw32-g++`). Cross-compiled Rust tests use `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc"`. Cross-compilation alone does not validate WASAPI, hotkey registration, `SendInput`, Windows focus, UIPI, or model-file access under Windows. Where WSL interop is available, the resulting Windows test executables can be run natively on the Windows host for model-load and inference checks.
+WSL2 cross-compilation uses `GOOS=windows GOARCH=amd64 CGO_ENABLED=1` and `CC="sh $PWD/scripts/windows-mingw-cc"`. Cross-compiled Rust tests use `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$PWD/scripts/windows-mingw-cc"`. Cross-compilation alone does not validate WASAPI, hotkey registration, `SendInput`, Windows focus, UIPI, or model-file access under Windows. Where WSL interop is available, the resulting Windows test executables can be run natively on the Windows host for model-load and inference checks.
 
 ## Windows release packaging
 
-After installing the documented Go 1.27+, Rust, Wails v3.2.0, MinGW-w64/LLVM toolchain, and Task runner, install NSIS and `curl` in the WSL/Ubuntu environment:
+After installing the documented Go 1.27+, Rust, Wails v3.2.0, MinGW-w64/LLVM toolchain, and Task runner, install the remaining Ubuntu/WSL packaging prerequisites:
 
 ```sh
 sudo apt update
-sudo apt install nsis curl zip
+sudo apt install gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 lld nsis zip curl
 ```
 
 From the repository root, run:
@@ -100,9 +102,9 @@ From the repository root, run:
 make package-windows
 ```
 
-The script sets the Windows x64 cross-build environment, runs the authoritative `task build`, downloads Microsoft's official WebView2 Evergreen Bootstrapper, and creates both the per-user NSIS installer and the portable ZIP under `bin/release/`. If `bin/taypza.exe` already exists and you only want to package it, run `./scripts/package-windows.sh --no-build`.
+The script resolves the project root from its own location, sets the Windows x64 cross-build environment, runs the authoritative `task build`, downloads Microsoft's official WebView2 Evergreen Bootstrapper when it is not already cached, and creates both the per-user NSIS installer and the portable ZIP under `dist/windows/` with `SHA256SUMS.txt`. The artifact version comes from the root `VERSION` file (or `TAYPZA_VERSION` if explicitly set). If `bin/taypza.exe` already exists and you only want to package it, run `./scripts/package-windows.sh --no-build`; no current working directory is assumed.
 
-The installer installs under `%LOCALAPPDATA%\Programs\Taypza`, creates Start Menu and Desktop shortcuts, installs/updates WebView2, and registers an uninstaller. Uninstall deliberately preserves `%APPDATA%\Taypza` so user settings and models are not lost. The portable launcher sets `TAYPZA_DATA_DIR` to its own `data/` directory, keeping portable data isolated from the installed app.
+The installer installs under `%LOCALAPPDATA%\Programs\Taypza`, creates Start Menu and Desktop shortcuts, installs/updates WebView2, displays the project `LICENSE`, and registers an uninstaller. Uninstall deliberately preserves `%APPDATA%\Taypza` so user settings and models are not lost. The portable launcher sets `TAYPZA_DATA_DIR` to its own `data/` directory, keeping portable data isolated from the installed app.
 
 The recognizer, VAD, and language-detector model files are not included in either distribution. They have separate upstream distribution terms; users install them into the model directory described in `README-models.txt` (installer) or `README.txt` (portable). Public releases are unsigned unless a trusted code-signing certificate is configured, so Windows SmartScreen may show an unknown-publisher warning.
 

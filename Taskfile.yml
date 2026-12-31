@@ -22,9 +22,9 @@ tasks:
       - task: syso
 
   syso:
-    summary: Generate the Windows icon/version/manifest resource object
+    summary: Generate the Windows icon/version/manifest resource object from VERSION
     cmds:
-      - wails3 generate syso -arch amd64 -icon assets/branding/taypza.ico -manifest packaging/windows/taypza.exe.manifest -info packaging/windows/info.json -out cmd/voxtype/taypza_windows_amd64.syso
+      - ./scripts/windows-syso.sh
 
   native:
     cmds:
@@ -59,7 +59,7 @@ tasks:
         TARGET_GOOS="${GOOS:-$(go env GOOS)}"
 
         if [ "$TARGET_GOOS" = "windows" ]; then
-          CC="sh $PWD/scripts/windows-mingw-cc" CXX=x86_64-w64-mingw32-g++ \
+          CC="sh $PWD/scripts/windows-mingw-cc" \
           go test -exec /bin/true -tags tinyasr ./...
         else
           go test -tags tinyasr ./...
@@ -68,7 +68,9 @@ tasks:
       - wails3 generate bindings -b -clean -noevents -d cmd/voxtype/assets/bindings ./cmd/voxtype
       - task: syso
 
-      - go test ./cmd/voxtype -run '^TestWindowsResourceFileContainsIconAndTaypzaMetadata$' -count=1
+      # This test only reads the generated .syso file, so run it with the host
+      # toolchain instead of the cross-compiled Windows target environment.
+      - env -u GOOS -u GOARCH -u CGO_ENABLED -u CC go test ./cmd/voxtype -run '^TestWindowsResourceFileContainsIconAndTaypzaMetadata$' -count=1
 
       - |
         mkdir -p bin
@@ -77,7 +79,6 @@ tasks:
         if [ "$TARGET_GOOS" = "windows" ]; then
           GOOS=windows GOARCH=amd64 CGO_ENABLED=1 \
           CC="sh $PWD/scripts/windows-mingw-cc" \
-          CXX=x86_64-w64-mingw32-g++ \
           go build -tags "production tinyasr" -trimpath -buildvcs=false \
           -ldflags="-w -s -H=windowsgui" -o bin/taypza.exe ./cmd/voxtype
         else

@@ -6,71 +6,387 @@
 
 **Speak. Type. Done.** · **Fast, private, offline speech-to-text.**
 
-Taypza is an offline-first desktop speech-to-text app for Windows 10/11 and Linux (Android is planned). It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and shows replaceable live hypotheses separately from finalized text. On Windows, finalized speech is typed progressively as Unicode keyboard input in small character batches, avoiding a separate system call for every character. If an application blocks synthetic keyboard input, Taypza falls back to word-wise clipboard paste (restoring the previous clipboard) and then focused-control `WM_CHAR` messages. It preserves your own edits and refuses to redirect into an app if focus changes. On Linux, audio capture, recognition, and the preview/committed UI run with the same engine; global hotkeys and foreground text injection are Windows-only for now.
+Taypza is an offline-first desktop speech-to-text application for Windows 10/11 and Linux, with Android support planned. It captures mono 16 kHz float32 microphone audio, streams it to the official TinyASR engine, and displays replaceable live hypotheses separately from finalized text.
 
-- **Private by default:** audio stays on the device in a bounded in-memory queue and is not written to disk.
-- **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza never downloads them at startup.
-- **Automatic language detection:** the default `Auto` mode uses TinyASR's bundled offline `tinylid` model to identify Persian or English from audio before recognition. Manual Persian and English modes remain available in the language selector.
-- **Focused workflow:** Windows global shortcuts (`Ctrl+Shift+Space` to start, `Ctrl+Shift+F11` to stop by default) and manual-edit-preserving text insertion.
+On Windows, finalized speech is progressively inserted as Unicode keyboard input in small character batches. If an application blocks synthetic keyboard input, Taypza can fall back to word-wise clipboard insertion (restoring the previous clipboard) and then focused-control `WM_CHAR` messages. It preserves user edits and avoids redirecting text if the foreground application changes.
 
-## Current UI and interaction update
+- **Private by default:** Audio stays on the device in a bounded in-memory queue and is not written to disk.
+- **Manual models:** TinyASR recognizer and VAD files are user-managed; Taypza does not download them at startup.
+- **Automatic language detection:** Auto mode uses TinyASR's offline `tinylid` model to identify Persian or English before recognition.
+- **Focused workflow:** Windows global shortcuts and progressive text insertion.
 
-The embedded interface is now a compact 320 × 130 px dictation widget based on the supplied reference: microphone/status, animated waveform, and Auto / فارسی / English selector only. The desktop window's initial size is reduced accordingly. `Ctrl+Shift+Space` now toggles dictation (start on the first press, stop/finalize on the next); the legacy dedicated stop shortcut remains available.
+<p align="center">
+  <a href="https://github.com/nimafesahat/taypza/releases/latest">
+    <img src="https://img.shields.io/badge/Latest%20Release-GitHub-blue?style=for-the-badge&logo=github" alt="Latest GitHub Release">
+  </a>
+  <a href="https://github.com/nimafesahat/taypza/releases/latest/download/Taypza-Setup-0.1.0-win-x64.exe">
+    <img src="https://img.shields.io/badge/Download-Windows%20Installer-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Download Windows Installer">
+  </a>
+  <a href="https://github.com/nimafesahat/taypza/releases/latest/download/Taypza-Portable-0.1.0-win-x64.zip">
+    <img src="https://img.shields.io/badge/Download-Portable%20ZIP-16A34A?style=for-the-badge&logo=windows&logoColor=white" alt="Download Portable ZIP">
+  </a>
+</p>
 
-Auto language selection first evaluates a 2.4 s audio window, then checks every additional 0.6 s up to 4.5 s. A very strong result (0.95) can be accepted immediately; medium-confidence results (0.74+) are accepted from the later, longer window (at least 3.0 s); overlapping predictions are not counted as independent votes. For short utterances, a final result of at least 0.62 may be accepted; otherwise Taypza uses the last confident language or English as a clearly reported fallback. It calls TinyASR’s official `tinylid_detect` API, using the detector’s candidate-confidence result instead of manually renormalizing only Persian and English scores. These are conservative heuristics; real accuracy still depends on microphone quality, speech duration, and the supplied model. It does **not** make the current single-language TinyASR session bilingual: switching languages inside one utterance still requires a future multilingual / segmented-recognition design.
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-blue" alt="Platform">
+  <img src="https://img.shields.io/badge/Architecture-x64-informational" alt="Architecture">
+  <img src="https://img.shields.io/badge/Speech-TinyASR-green" alt="TinyASR">
+  <img src="https://img.shields.io/badge/Privacy-Offline-success" alt="Offline">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" alt="License"></a>
+</p>
 
-Windows progressive text insertion sends only finalized words, preserves each TinyASR word boundary, and keeps punctuation/no-space join tokens attached to the preceding word. A single ordered background worker prevents text-insertion timing from blocking ASR audio processing. The primary path sends Unicode keyboard input in four-rune batches with a short inter-batch cadence, without touching the clipboard. If a target application blocks synthetic keyboard input, Taypza falls back to a word-wise clipboard transaction that restores the previous clipboard, then to focused-control `WM_CHAR` messages. This approximates a smooth native typing effect; exact timing and behavior still vary by target application and cannot be guaranteed identical to Telegram's own internal implementation. Windows does not provide a universal text-insertion API that works in every application/control; elevated apps, protected fields, custom-rendered editors, and apps that reject synthetic input can still block insertion. The current target capture also depends on the foreground window at dictation start. The floating window now uses Wails’ own `Show()` path after runtime readiness so its WebView2 controller is shown too. It applies `WS_EX_NOACTIVATE` only during the show transition, removes it immediately afterward, and intercepts `WM_MOUSEACTIVATE` to keep clicks from activating the widget. This Windows-specific behavior still requires testing on a real Windows desktop; a source-level change cannot guarantee identical behavior across all WebView2/runtime versions.
+---
+
+## Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [User interface](#user-interface)
+- [Download](#download)
+- [Installation](#installation)
+- [Speech models](#speech-models)
+- [How it works](#how-it-works)
+- [Data and privacy](#data-and-privacy)
+- [Platform support](#platform-support)
+- [Development](#development)
+- [Windows packaging](#windows-packaging)
+- [Project structure](#project-structure)
+- [Licensing](#licensing)
+
+## Overview
+
+Taypza turns spoken words into text and progressively inserts recognized speech into the application you're working in. Speech recognition runs locally through the official TinyASR engine; cloud transcription is not required.
+
+The project focuses on fast voice typing, a compact interface, user-managed models, and predictable handling of the text-entry target.
+
+## Features
+
+### Offline speech recognition
+
+- Local speech processing using TinyASR.
+- No cloud transcription service required.
+- Audio is held in a bounded in-memory queue and is not written to disk.
+- Speech models are managed by the user and are not downloaded at startup.
+
+### Persian and English
+
+The language selector provides three modes:
+
+| Mode | Behavior |
+|---|---|
+| Auto | Detects Persian or English using the offline `tinylid` model. |
+| فارسی | Selects Persian recognition. |
+| English | Selects English recognition. |
+
+Automatic detection uses TinyASR's `tinylid_detect` API and candidate-confidence results. It evaluates an initial 2.4-second audio window, then checks additional windows every 0.6 seconds up to 4.5 seconds. The confidence thresholds are conservative heuristics; actual accuracy depends on microphone quality, speech duration, background noise, and the supplied model.
+
+Auto detection does not make one recognition session bilingual. Switching languages inside a single utterance requires a future multilingual or segmented-recognition design.
+
+### Progressive text insertion
+
+On Windows, Taypza inserts finalized speech progressively:
+
+- Sends Unicode keyboard input in four-rune batches.
+- Uses a short inter-batch cadence.
+- Preserves TinyASR word boundaries.
+- Keeps punctuation and no-space join tokens attached to the preceding word.
+- Uses one ordered background worker so insertion timing does not block audio processing.
+
+If synthetic keyboard input is blocked, Taypza can fall back to word-wise clipboard insertion while restoring the previous clipboard, followed by focused-control `WM_CHAR` messages.
+
+Behavior varies by target application. Elevated applications, protected fields, custom-rendered editors, and applications that reject synthetic input may prevent insertion. Taypza cannot guarantee identical typing behavior in every application.
+
+### Keyboard shortcuts
+
+Windows default shortcuts:
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Shift+Space` | Toggle dictation: start, then stop/finalize |
+| `Ctrl+Shift+F11` | Dedicated stop shortcut |
+
+### Focus-aware workflow
+
+Taypza captures the foreground target when dictation starts. It preserves existing user edits and avoids redirecting recognized text if the foreground application changes.
+
+The floating Windows widget uses non-activating window behavior intended to reduce unwanted focus changes. Exact behavior can vary across Windows and WebView2 versions.
+
+## User interface
+
+The embedded interface is a compact floating widget of approximately **320 × 130 px**. It contains only:
+
+- Microphone and recording status.
+- Animated real-time waveform.
+- Auto / فارسی / English language selector.
+
+The design avoids a large dashboard and keeps voice input accessible without occupying unnecessary screen space.
+
+## Download
+
+### Windows 10/11 — x64
+
+**Installer**
+
+[Download Taypza Setup 0.1.0](https://github.com/nimafesahat/taypza/releases/latest/download/Taypza-Setup-0.1.0-win-x64.exe)
+
+The NSIS installer provides per-user installation, Start Menu and Desktop shortcuts, an uninstaller, and the Microsoft Edge WebView2 Evergreen bootstrapper.
+
+**Portable edition**
+
+[Download Taypza Portable 0.1.0](https://github.com/nimafesahat/taypza/releases/latest/download/Taypza-Portable-0.1.0-win-x64.zip)
+
+The portable ZIP contains the application executable, VBS launcher, instructions, license, and a local data directory. Its settings and models are kept separately from an installed copy.
+
+[Browse all GitHub releases](https://github.com/nimafesahat/taypza/releases)
+
+> The direct download links above assume that the `v0.1.0` GitHub Release contains assets with these exact filenames. If the release asset names change, update the links accordingly.
+
+### WebView2 requirement
+
+Taypza's Windows interface requires Microsoft Edge WebView2 Runtime. The installer attempts to install or update the runtime using Microsoft's Evergreen bootstrapper. If that process fails, install the runtime manually:
+
+[Download Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
+
+## Installation
+
+### Windows installer
+
+1. Download `Taypza-Setup-0.1.0-win-x64.exe` from the Releases page.
+2. Run the installer and follow the setup steps.
+3. If WebView2 installation fails, install the runtime using Microsoft's official link above.
+4. Launch Taypza from the Start Menu or Desktop shortcut.
+5. Install and configure the required speech models as described below.
+
+The installer uses a per-user installation directory and is designed not to require administrator privileges.
+
+### Portable edition
+
+1. Download the portable ZIP archive.
+2. Extract it to a directory where you have write permission.
+3. Run `Run-Taypza.vbs`.
+4. Install and configure the required speech models.
+5. Launch Taypza from the extracted directory.
+
+The portable launcher sets `TAYPZA_DATA_DIR` to its local `data` directory.
+
+## Speech models
+
+Speech model files are intentionally **not bundled** with application releases. They have separate distribution terms and must be obtained and installed by the user.
+
+The default model directory contains:
+
+| File | Purpose |
+|---|---|
+| `en-fa.tzf` | TinyASR speech recognition model |
+| `silero_vad.onnx` | Voice activity detection |
+| `tinylid.bin` | Automatic language detection |
+
+Follow `README-models.txt` in the installer or `README.txt` in the portable archive. Detailed build and model instructions are also documented in [docs/native-build.md](docs/native-build.md).
+
+## How it works
+
+Taypza captures mono 16 kHz float32 microphone audio and streams it to the TinyASR engine.
+
+Recognition output is handled as two distinct types:
+
+- **Live hypotheses:** Temporary results that may be replaced as more audio becomes available.
+- **Finalized text:** Confirmed results ready for text insertion.
+
+On Windows, finalized text is sent through an ordered insertion worker. This keeps text-insertion timing separate from audio capture and recognition.
+
+On Linux, microphone capture, recognition, and the preview/committed UI use the same engine. Global hotkeys and foreground text injection are Windows-only at present.
+
+## Data and privacy
+
+Taypza processes audio locally. Microphone audio is kept in a bounded in-memory queue and is not written to disk.
+
+Default per-user data locations:
+
+| Platform | Location |
+|---|---|
+| Linux | `~/.config/Taypza` or `$XDG_CONFIG_HOME/Taypza` |
+| Windows | `%AppData%\Taypza` |
+
+The data root can be overridden with `TAYPZA_DATA_DIR`. The legacy `VOXTYPE_DATA_DIR` variable is accepted as a fallback.
+
+### Migration
+
+At startup, Taypza performs a copy-only migration from legacy `VoiceType` and `voxtype` data directories, including applicable configuration, cache, and Linux XDG data locations.
+
+The migration:
+
+- Copies `settings.json` and model files.
+- Does not modify or delete legacy directories.
+- Does not overwrite existing Taypza files.
+- Can safely skip files already copied if a previous migration was interrupted.
+
+### Environment variables
+
+The application supports these model overrides:
+
+- `TAYPZA_TINYASR_MODEL`
+- `TAYPZA_TINYASR_VAD`
+- `TAYPZA_TINYASR_LANGUAGE`
+- `TAYPZA_TINYLID_MODEL`
+
+Legacy `VOXTYPE_*` aliases are also supported where applicable. See [docs/native-build.md](docs/native-build.md) for the full environment-variable reference.
+
+## Platform support
+
+| Capability | Windows | Linux |
+|---|---:|---:|
+| Desktop interface | Yes | Yes |
+| Microphone capture | Yes | Yes |
+| Offline TinyASR recognition | Yes | Yes |
+| Persian and English modes | Yes | Yes |
+| Automatic language detection | Yes | Yes |
+| Global keyboard shortcuts | Yes | Not currently |
+| Foreground text insertion | Yes | Not currently |
+
+Android support is planned and is not part of the current desktop release.
 
 ## Development
 
-The production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, a C toolchain, and Linux desktop dependencies (GTK4 and WebKitGTK 6.0). Windows 10/11 x64 are the primary release targets; Windows builds use the MinGW/LLVM `lld` workflow documented in [native build and model setup](docs/native-build.md).
+### Requirements
+
+The production build requires Go 1.27+, CGO, Rust/Cargo, the Wails v3.2.0 CLI, and a C toolchain. Linux builds also require GTK4 and WebKitGTK 6.0 development dependencies.
+
+Windows cross-build requirements and native build details are documented in [docs/native-build.md](docs/native-build.md).
+
+### Tests
 
 ```sh
 go test ./...
+go test -tags tinyasr ./...
 cargo test --manifest-path native/voxtype-asr/Cargo.toml
+```
+
+### Build
+
+```sh
 task build
 ```
 
-`task build` (also available through `make build`) tests and builds the pinned static TinyASR adapter, strips LLVM bitcode metadata sections from the Rust archive, runs the native-tag Go suite, regenerates Wails bindings and Windows resources, and writes `bin/taypza.exe` on Windows or `bin/taypza` on Linux. The Windows executable uses the GUI subsystem so it does not open a console window. For manual build steps, model setup, environment variables, and Windows linker requirements, see [docs/native-build.md](docs/native-build.md).
-
-## Windows distribution (Installer + Portable)
-
-The Windows x64 release pipeline creates both distribution formats from the same production executable:
+The build is also available through:
 
 ```sh
-# From WSL2/Ubuntu with the Windows cross-build toolchain installed
-make package-windows
+make build
+```
 
-# If bin/taypza.exe has already been built, package only:
+The build pipeline builds the pinned static TinyASR adapter, processes the Rust archive, runs the native-tag Go test suite, regenerates Wails bindings and Windows resources, and produces the platform executable:
+
+| Target | Output |
+|---|---|
+| Windows | `bin/taypza.exe` |
+| Linux | `bin/taypza` |
+
+The Windows executable uses the GUI subsystem and does not open a console window.
+
+## Windows packaging
+
+From WSL2/Ubuntu with the documented Windows cross-build toolchain installed:
+
+```sh
+make package-windows
+```
+
+To package an existing `bin/taypza.exe` without rebuilding:
+
+```sh
 ./scripts/package-windows.sh --no-build
 ```
 
-Artifacts are written to `bin/release/`:
+To override the version:
 
-- `Taypza-Setup-0.1.0-win-x64.exe` — per-user NSIS installer, Start Menu/Desktop shortcuts, WebView2 Evergreen bootstrapper, and an uninstaller.
-- `Taypza-Portable-0.1.0-win-x64.zip` — self-contained app folder with a hidden-window VBS launcher and a local `data/` directory. The portable copy keeps its settings and models beside the executable.
-- `SHA256SUMS.txt` — SHA-256 checksums for both release artifacts.
+```sh
+TAYPZA_VERSION=0.1.0 ./scripts/package-windows.sh
+```
 
-The installer preserves `%APPDATA%\Taypza` when uninstalled. The portable launcher sets `TAYPZA_DATA_DIR` to its local `data` folder, so its settings/models are isolated from an installed copy. **Speech model files are intentionally not bundled**: they have separate distribution terms and are user-managed. Follow `README-models.txt` in the installer or `README.txt` in the portable archive to install the official model files.
+Release artifacts are written to:
 
-The packaging script expects the pinned Go/Rust/MinGW/LLVM/Wails toolchain documented in [native build and model setup](docs/native-build.md), plus NSIS and `curl`. It downloads Microsoft's official WebView2 Evergreen Bootstrapper for the installer. Code signing is not configured; unsigned public releases may show a Windows SmartScreen warning.
+```text
+dist/windows/
+```
 
-## Models, data, and migration
+Expected files for version `0.1.0`:
 
-Taypza stores its per-user data under `<os.UserConfigDir>/Taypza` — `~/.config/Taypza` on Linux (or `$XDG_CONFIG_HOME/Taypza`) and `%AppData%\Taypza` on Windows. Recognizer, VAD, and language-detection files live in its `models/` subdirectory by default (`en-fa.tzf`, `silero_vad.onnx`, and `tinylid.bin`). `TAYPZA_DATA_DIR` overrides the data root (legacy `VOXTYPE_DATA_DIR` is accepted as a fallback).
+```text
+Taypza-Setup-0.1.0-win-x64.exe
+Taypza-Portable-0.1.0-win-x64.zip
+SHA256SUMS.txt
+```
 
-On startup, Taypza performs a copy-only migration from legacy `VoiceType` and `voxtype` data directories (config, cache, and Linux XDG data locations). It copies `settings.json` and `models/**`, never modifies or deletes the old directories, never overwrites existing Taypza files, and safely skips files already migrated if a previous run was interrupted. Model file formats and manual environment overrides (`TAYPZA_TINYASR_MODEL`, `TAYPZA_TINYASR_VAD`, `TAYPZA_TINYASR_LANGUAGE`, `TAYPZA_TINYLID_MODEL` and their legacy `VOXTYPE_*` aliases) are preserved. See [model setup](docs/native-build.md) for the full environment-variable table and download instructions.
+The packaging script supports execution from any working directory, uses the repository `VERSION` file by default, creates the NSIS installer and portable ZIP, and generates SHA-256 checksums. The portable archive is packaged reproducibly.
 
-## Branding assets
+The installer preserves `%APPDATA%\Taypza` when uninstalled. Speech models are not bundled. Code signing is not currently configured, so Windows may display a SmartScreen warning for unsigned releases.
 
-The committed brand system lives in `assets/branding/` (SVG logo, standalone symbol, transparent PNGs, app icon, and multi-size Windows ICO), `packaging/windows/` (version metadata and manifest), `packaging/linux/` (desktop entry, AppStream metainfo, and hicolor icons), and `cmd/voxtype/` (embedded UI assets). Windows `.syso` resource objects are generated build artifacts and are intentionally not committed. Regenerate the deterministic assets and Windows resource object with:
+### GitHub Actions releases
+
+The workflow at `.github/workflows/release.yml` builds version tags into draft GitHub Releases. The tag must match the root `VERSION` file. For version `0.1.0`, the tag is:
+
+```text
+v0.1.0
+```
+
+The workflow is intended to publish the installer, portable archive, and checksum file as release assets.
+
+## Project structure
+
+```text
+taypza/
+├── assets/
+│   └── branding/
+├── cmd/
+│   └── voxtype/
+├── internal/
+├── native/
+│   ├── tinyasr/
+│   └── voxtype-asr/
+├── packaging/
+│   ├── linux/
+│   └── windows/
+├── scripts/
+├── docs/
+├── VERSION
+├── Makefile
+├── Taskfile.yml
+├── README.md
+└── LICENSE
+```
+
+The internal Go module name `voxtype`, the `cmd/voxtype` package, Wails binding paths, and Rust crate `native/voxtype-asr` are retained for import, binding, and native ABI compatibility.
+
+## Branding and resources
+
+The project's branding assets are maintained in `assets/branding/`, including the SVG logo, standalone symbol, transparent PNG assets, application icon, and multi-size Windows ICO.
+
+Platform packaging resources are maintained in `packaging/windows/` and `packaging/linux/`. Generated Windows `.syso` resource objects are build artifacts and are intentionally not committed.
+
+Regenerate deterministic branding assets and Windows resources with:
 
 ```sh
 task branding
 ```
 
-Internal identifiers such as the Go module `voxtype`, `cmd/voxtype`, Wails binding paths, and the Rust crate `native/voxtype-asr` remain unchanged to preserve imports, bindings, and native ABI compatibility.
-
 ## Licensing
 
-Taypza and the linked TinyASR source are GPL-3.0-or-later. TinyASR source, its license, and the pinned upstream revision are included under `native/tinyasr/`. Models have separate repository terms and are not included. See [third-party licensing](docs/licensing.md).
+Taypza and the linked TinyASR source are licensed under **GPL-3.0-or-later**.
+
+TinyASR source, its license, and the pinned upstream revision are included under `native/tinyasr/`. Speech models have separate distribution terms and are not included with application releases.
+
+See [LICENSE](LICENSE) and [docs/licensing.md](docs/licensing.md) for details.
+
+---
+
+<p align="center">
+  <strong>Taypza — Speak. Type. Done.</strong><br>
+  Fast, private, offline speech-to-text.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nimafesahat/taypza">GitHub Repository</a>
+  ·
+  <a href="https://github.com/nimafesahat/taypza/releases">Releases</a>
+  ·
+  <a href="https://github.com/nimafesahat/taypza/issues">Report an Issue</a>
+</p>
